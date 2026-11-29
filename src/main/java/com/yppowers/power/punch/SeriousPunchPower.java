@@ -1,35 +1,25 @@
 package com.yppowers.power.punch;
-import com.yppowers.core.AbilityKey;
-import com.yppowers.core.HudPill;
-import java.util.List;
-import com.yppowers.power.timewarper.TimeWarperDomainManager;
-import com.yppowers.power.timewarper.TimeWarperPower;
-import com.yppowers.power.iceemperor.IceEmperorPower;
-import com.yppowers.system.EpicVfx;
-import com.yppowers.power.thor.ThorPower;
-import com.yppowers.system.PowerCombatUtil;
 
-import com.yppowers.alliance.AllianceManager;
-import com.yppowers.command.GraceManager;
+import com.yppowers.config.PowerConfigs;
 import com.yppowers.config.YPConfig;
+import com.yppowers.core.AbilitySlot;
+import com.yppowers.core.AbilitySpec;
+import com.yppowers.core.Power;
+import com.yppowers.core.PowerId;
 import com.yppowers.mixin.EntityVelocityAccessor;
-import com.yppowers.power.Power;
-import com.yppowers.power.PowerManager;
-import com.yppowers.power.PowerType;
-import com.yppowers.progression.RitualManager;
-import java.util.HashMap;
-import java.util.IdentityHashMap;
-import java.util.Iterator;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.Map.Entry;
-import net.minecraft.block.BlockState;
+import com.yppowers.power.timewarper.TimeDomainManager;
+import com.yppowers.progression.AwakeningSystem;
+import com.yppowers.system.CombatUtil;
+import com.yppowers.system.CooldownSystem;
+import com.yppowers.system.FreezeSystem;
+import com.yppowers.system.GraceSystem;
+import com.yppowers.system.TempBlockSystem;
+import com.yppowers.system.TestModeSystem;
+import com.yppowers.system.VfxSystem;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.damage.DamageSource;
-import net.minecraft.entity.damage.DamageTypes;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.particle.ParticleTypes;
@@ -44,446 +34,339 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 
-public class SeriousPunchPower extends Power {
-   private final Map<UUID, Integer> cooldowns = new HashMap<>();
-   private final Map<UUID, Integer> momentum = new HashMap<>();
-   private final Map<UUID, Integer> momentumDecay = new HashMap<>();
-   private final Map<UUID, UUID> momentumTarget = new HashMap<>();
-   private final Map<UUID, Integer> hellDiveCooldowns = new HashMap<>();
-   private final Map<UUID, SeriousPunchPower.HellDiveState> hellDives = new HashMap<>();
-   private static final Map<Entity, SeriousPunchPower.FrozenEntity> FROZEN_ENTITIES = new IdentityHashMap<>();
-   private static long lastFreezeTick = Long.MIN_VALUE;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
-   @Override
-   public PowerType getType() {
-      return PowerType.PUNCH;
-   }
+/**
+ * Serious Punch: 3-way tunneling shockwave fan (G), HELLDIVE aerial crater slam (H),
+ * and capped bare-fist Momentum stacks on consecutive vanilla unarmed melee hits.
+ */
+public final class SeriousPunchPower extends Power {
+    private static final String CD_PUNCH = "serious_punch";
+    private static final String CD_HELLDIVE = "serious_punch_helldive";
 
-   public static boolean isEntityFrozen(Entity entity) {
-      return entity != null && FROZEN_ENTITIES.containsKey(entity);
-   }
+    private static final class MomentumState {
+        UUID targetId;
+        int stacks;
+        int decayTicks;
+    }
 
-   public static Vec3d getFrozenVelocity(Entity entity) {
-      SeriousPunchPower.FrozenEntity frozen = entity == null ? null : FROZEN_ENTITIES.get(entity);
-      return frozen == null ? null : frozen.velocity;
-   }
+    private static final class HelldiveState {
+        int ticksAirborne;
+        boolean launched;
+    }
 
-   public static void shutdown(MinecraftServer server) {
-      for (Entry<Entity, SeriousPunchPower.FrozenEntity> entry : FROZEN_ENTITIES.entrySet()) {
-         Entity entity = entry.getKey();
-         if (entity != null && entity.isAlive() && !entity.isRemoved()) {
-            entity.setVelocity(entry.getValue().velocity);
-            ((EntityVelocityAccessor)entity).invokeYppowersScheduleVelocityUpdate();
-         }
-      }
-      FROZEN_ENTITIES.clear();
-      lastFreezeTick = Long.MIN_VALUE;
-      if (server != null && PowerManager.get(server).getPowerInstance(PowerType.PUNCH) instanceof SeriousPunchPower punch) {
-         punch.hellDives.clear();
-      }
-   }
+    private final Map<UUID, MomentumState> momentum = new HashMap<>();
+    private final Map<UUID, HelldiveState> helldives = new HashMap<>();
 
-   public static void serverTick(MinecraftServer server) {
-      if (PowerManager.get(server).getPowerInstance(PowerType.PUNCH) instanceof SeriousPunchPower punch) {
-         punch.tickFrozenEntities(server);
-      }
-   }
+    @Override
+    public PowerId id() {
+        return PowerId.PUNCH;
+    }
 
-   private void tickFrozenEntities(MinecraftServer server) {
-      long currentTick = server.getTicks();
-      if (currentTick != lastFreezeTick) {
-         lastFreezeTick = currentTick;
-         Iterator<Entry<Entity, SeriousPunchPower.FrozenEntity>> iterator = FROZEN_ENTITIES.entrySet().iterator();
+    @Override
+    public boolean hasActiveAwakening() {
+        return true;
+    }
 
-         while (iterator.hasNext()) {
-            Entry<Entity, SeriousPunchPower.FrozenEntity> entry = iterator.next();
-            Entity entity = entry.getKey();
-            SeriousPunchPower.FrozenEntity freeze = entry.getValue();
-            if (entity.isRemoved() || !entity.isAlive()) {
-               iterator.remove();
-            } else if (currentTick >= freeze.expiresAt) {
-               iterator.remove();
-               if (!TimeWarperPower.isEntityFrozen(entity) && !IceEmperorPower.isEntityFrozen(entity)) {
-                  entity.setVelocity(freeze.velocity);
-                  ((EntityVelocityAccessor)entity).invokeYppowersScheduleVelocityUpdate();
-               }
-            } else {
-               entity.setPosition(freeze.position);
-               entity.setVelocity(Vec3d.ZERO);
-               entity.setYaw(freeze.yaw);
-               entity.setPitch(freeze.pitch);
-               ((EntityVelocityAccessor)entity).invokeYppowersScheduleVelocityUpdate();
+    @Override
+    public void onAwakeningActivate(ServerPlayerEntity player) {
+        AwakeningSystem.requestDestructiveConfirmation(player, PowerId.PUNCH, "OMNI_PUNCH",
+                "Omni-Punch will carve a massive corridor ahead of you!");
+    }
+
+    @Override
+    public void onAwakeningConfirm(ServerPlayerEntity player, String actionId) {
+        if (!"OMNI_PUNCH".equals(actionId)) return;
+        if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+        var cfg = YPConfig.get().awakenings;
+        Vec3d origin = player.getEyePos();
+        Vec3d dir = CombatUtil.safeLook(player);
+        int len = cfg.omniPunchLength;
+        int rad = cfg.omniPunchRadius;
+
+        for (int step = 2; step <= len; step++) {
+            Vec3d c = origin.add(dir.multiply(step));
+            BlockPos base = BlockPos.ofFloored(c);
+            if (step % 4 == 0) {
+                VfxSystem.spawn(world, ParticleTypes.EXPLOSION_EMITTER, c.x, c.y, c.z, 1, 0.2, 0.2, 0.2, 0.0);
             }
-         }
-      }
-   }
-
-   @Override
-   public void onPrimaryActivate(ServerPlayerEntity player) {
-      UUID uuid = player.getUuid();
-      int cooldown = this.cooldowns.getOrDefault(uuid, 0);
-      if (cooldown > 0) {
-         player.sendMessage(Text.literal("Serious Punch on cooldown! " + (cooldown + 19) / 20 + "s").formatted(Formatting.RED), true);
-      } else {
-         this.cooldowns.put(uuid, Math.max(0, YPConfig.getInstance().serious_punch_cooldown_ticks));
-         ServerWorld world = player.getEntityWorld();
-         Vec3d lookDir = player.getRotationVec(1.0F).normalize();
-         Vec3d start = player.getEyePos();
-         EpicVfx.cue(world, player.getId(), "serious_punch", "beam", start.x, start.y, start.z, lookDir, 8.0F, 10, 0.1F);
-         EpicVfx.impact(world, start.x, start.y, start.z, 1.8);
-         int range = Math.max(1, (int)Math.round(YPConfig.getInstance().punch_raycast_range));
-         List<Vec3d> punchDirections = List.of(rotateAroundY(lookDir, -30.0), lookDir, rotateAroundY(lookDir, 30.0));
-
-         for (Vec3d direction : punchDirections) {
-            destroyPunchTunnel(player, world, start, direction, range);
-         }
-
-         Box box = player.getBoundingBox().expand(25.0);
-         long expiresAt = player.getEntityWorld().getServer().getTicks() + 30L;
-
-         for (Entity entity : world.getOtherEntities(player, box, e -> PowerCombatUtil.canHarm(player, e))) {
-            if (!(player.squaredDistanceTo(entity) > 625.0)) {
-               Vec3d targetCenter = entity.getBoundingBox().getCenter();
-               boolean struckByFan = false;
-
-               for (Vec3d direction : punchDirections) {
-                  double along = targetCenter.subtract(start).dotProduct(direction);
-                  if (!(along < 0.0) && !(along > 25.0)) {
-                     Vec3d closestPoint = start.add(direction.multiply(along));
-                     if (closestPoint.squaredDistanceTo(targetCenter) <= 4.0) {
-                        struckByFan = true;
-                        break;
-                     }
-                  }
-               }
-
-               if (struckByFan) {
-                  RitualManager.beginKillCredit(player, PowerType.PUNCH, "serious_punch_kills", entity);
-                  boolean damaged;
-
-                  try {
-                     damaged = entity.damage(world, world.getDamageSources().playerAttack(player), 13.0F);
-                  } finally {
-                     RitualManager.endKillCredit(entity);
-                  }
-
-                  if (damaged && entity.isAlive() && !entity.isRemoved()) {
-                     if (entity instanceof LivingEntity living) {
-                        living.addStatusEffect(new StatusEffectInstance(StatusEffects.WEAKNESS, 60, 1));
-                        living.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, 30, 127, false, false, false));
-                     }
-
-                     FROZEN_ENTITIES.compute(entity, (target, existing) -> {
-                        if (existing == null) {
-                           return new SeriousPunchPower.FrozenEntity(target, expiresAt);
-                        } else {
-                           existing.expiresAt = Math.max(existing.expiresAt, expiresAt);
-                           return (SeriousPunchPower.FrozenEntity)existing;
+            for (int dx = -rad; dx <= rad; dx++) {
+                for (int dy = -rad; dy <= rad; dy++) {
+                    for (int dz = -rad; dz <= rad; dz++) {
+                        if (dx * dx + dy * dy + dz * dz > rad * rad) continue;
+                        BlockPos pos = base.add(dx, dy, dz);
+                        if (!TimeDomainManager.mayModifyBlock(world, pos)) continue;
+                        var st = world.getBlockState(pos);
+                        if (!st.isAir() && !TempBlockSystem.isProtectedBlock(world, pos, st)) {
+                            world.setBlockState(pos, Blocks.AIR.getDefaultState(), 2);
                         }
-                     });
-                  }
-               }
+                    }
+                }
             }
-         }
+        }
 
-         player.addStatusEffect(new StatusEffectInstance(StatusEffects.STRENGTH, 200, 2));
-         world.playSound(null, player.getBlockPos(), SoundEvents.ENTITY_WARDEN_SONIC_BOOM, SoundCategory.PLAYERS, 1.0F, 1.0F);
-      }
-   }
+        Box area = player.getBoundingBox().stretch(dir.multiply(len)).expand(rad + 2.0);
+        for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, area, e -> CombatUtil.canHarm(player, e))) {
+            Vec3d center = target.getBoundingBox().getCenter();
+            double proj = center.subtract(origin).dotProduct(dir);
+            if (proj < -1.0 || proj > len + 2.0) continue;
+            Vec3d closest = origin.add(dir.multiply(Math.max(0.0, Math.min(len, proj))));
+            if (center.distanceTo(closest) > rad + 2.0) continue;
+            target.damage(world, world.getDamageSources().playerAttack(player), (float) cfg.omniPunchDamage);
+            target.setVelocity(dir.x * 3.0, 1.1, dir.z * 3.0);
+            ((EntityVelocityAccessor) target).invokeYppowersScheduleVelocityUpdate();
+        }
 
-   @Override
-   public void onSecondaryActivate(ServerPlayerEntity player) {
-      UUID id = player.getUuid();
-      int cooldown = this.hellDiveCooldowns.getOrDefault(id, 0);
-      if (cooldown > 0) {
-         player.sendMessage(Text.literal("HELLDIVE cooldown: " + (cooldown + 19) / 20 + "s").formatted(Formatting.RED), true);
-      } else if (this.hellDives.containsKey(id)) {
-         player.sendMessage(Text.literal("HELLDIVE is already in progress."), true);
-      } else {
-         Vec3d look = player.getRotationVec(1.0F).normalize();
-         player.setVelocity(-look.x * 0.45, 1.15, -look.z * 0.45);
-         ((EntityVelocityAccessor)player).invokeYppowersScheduleVelocityUpdate();
-         this.hellDives.put(id, new SeriousPunchPower.HellDiveState());
-         this.hellDiveCooldowns.put(id, Math.max(0, YPConfig.getInstance().serious_punch_helldive_cooldown_ticks));
-         ServerWorld var6 = player.getEntityWorld();
-         if (var6 instanceof ServerWorld) {
-            EpicVfx.cue(var6, player.getId(), "serious_punch", "windup", player.getX(), player.getY(), player.getZ(), look, 1.0F, 12, 0.0F);
-            EpicVfx.activation(var6, player.getX(), player.getY(), player.getZ(), 1.0);
-         }
+        if (!TestModeSystem.isEnabled(player.getUuid())) {
+            CooldownSystem.get(world.getServer()).setPersistent(player.getUuid(), awakeningCooldownKey(), cfg.omniPunchCooldownSeconds * 20);
+        }
+        VfxSystem.flash(world, origin.add(dir.multiply(2.0)));
+        VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.ENTITY_GENERIC_EXPLODE.value(), SoundCategory.PLAYERS, 2.5f, 0.45f);
+        player.sendMessage(Text.literal("OMNI-PUNCH UNLEASHED!").formatted(Formatting.RED, Formatting.BOLD), true);
+    }
 
-         player.sendMessage(Text.literal("HELLDIVE — ascent!").formatted(Formatting.RED, Formatting.BOLD), true);
-         player.getEntityWorld().playSound(null, player.getBlockPos(), SoundEvents.ENTITY_WARDEN_SONIC_BOOM, SoundCategory.PLAYERS, 1.2F, 0.7F);
-      }
-   }
+    @Override
+    public List<AbilitySpec> hudAbilities(ServerPlayerEntity player) {
+        return List.of(
+                AbilitySpec.active(AbilitySlot.PRIMARY, "Serious Punch", CD_PUNCH),
+                AbilitySpec.active(AbilitySlot.SECONDARY, "HELLDIVE", CD_HELLDIVE)
+        );
+    }
 
-   @Override
-   public float modifyOutgoingDamage(ServerPlayerEntity player, Entity target, DamageSource source, float amount) {
-      if (source.isOf(DamageTypes.PLAYER_ATTACK)
-         && target instanceof LivingEntity
-         && source.getAttacker() == player
-         && player.getMainHandStack().isEmpty()
-         && player.getOffHandStack().isEmpty()) {
-         int stacks = Math.max(0, Math.min(Math.max(0, YPConfig.getInstance().serious_punch_momentum_max), this.momentum.getOrDefault(player.getUuid(), 0)));
-         double perStack = Math.max(0.0, YPConfig.getInstance().serious_punch_momentum_damage_per_stack);
-         return (float)(amount * (1.0 + stacks * perStack));
-      } else {
-         return amount;
-      }
-   }
+    @Override
+    public String hudStatusChip(ServerPlayerEntity player) {
+        MomentumState m = momentum.get(player.getUuid());
+        if (m != null && m.stacks > 0) {
+            return "Momentum x" + m.stacks;
+        }
+        return helldives.containsKey(player.getUuid()) ? "HELLDIVE" : "";
+    }
 
-   @Override
-   public void onAttack(ServerPlayerEntity attacker, Entity target) {
-      if (target instanceof LivingEntity
-         && attacker.getMainHandStack().isEmpty()
-         && attacker.getOffHandStack().isEmpty()
-         && PowerCombatUtil.canHarm(attacker, target)) {
-         if (target.getEntityWorld() instanceof ServerWorld world) {
-            Vec3d hitCenter = target.getBoundingBox().getCenter();
-            EpicVfx.impact(world, hitCenter.x, hitCenter.y, hitCenter.z, 0.7);
-         }
+    @Override
+    public boolean supportsSlot(ServerPlayerEntity player, AbilitySlot slot) {
+        return slot == AbilitySlot.PRIMARY || slot == AbilitySlot.SECONDARY;
+    }
 
-         UUID owner = attacker.getUuid();
-         UUID oldTarget = this.momentumTarget.get(owner);
-         int current = this.momentum.getOrDefault(owner, 0);
-         if (oldTarget != null && !oldTarget.equals(target.getUuid())) {
-            current = 0;
-         }
+    @Override
+    public double energyCost(ServerPlayerEntity player, AbilitySlot slot) {
+        return slot == AbilitySlot.SECONDARY
+                ? YPConfig.get().powers.seriousPunch.helldiveEnergyCost
+                : super.energyCost(player, slot);
+    }
 
-         int maximum = Math.max(0, YPConfig.getInstance().serious_punch_momentum_max);
-         int gain = Math.max(1, YPConfig.getInstance().serious_punch_momentum_gain_per_hit);
-         current = Math.min(maximum, current + gain);
-         this.momentum.put(owner, current);
-         this.momentumTarget.put(owner, target.getUuid());
-         this.momentumDecay.put(owner, Math.max(1, YPConfig.getInstance().serious_punch_momentum_decay_ticks));
-         attacker.sendMessage(Text.literal("Momentum: " + current + "/" + maximum).formatted(Formatting.GOLD, Formatting.BOLD), true);
-      }
-   }
+    @Override
+    public boolean canActivate(ServerPlayerEntity player, AbilitySlot slot) {
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server == null) return false;
+        CooldownSystem cds = CooldownSystem.get(server);
+        if (slot == AbilitySlot.PRIMARY) {
+            return cds.checkReady(player, CD_PUNCH, "Serious Punch");
+        }
+        if (slot == AbilitySlot.SECONDARY) {
+            if (helldives.containsKey(player.getUuid())) return false;
+            return cds.checkReady(player, CD_HELLDIVE, "HELLDIVE");
+        }
+        return false;
+    }
 
-   private void tickHellDive(ServerPlayerEntity player) {
-      UUID id = player.getUuid();
-      SeriousPunchPower.HellDiveState state = this.hellDives.get(id);
-      if (state != null) {
-         if (!player.isAlive() || GraceManager.isActive(player.getEntityWorld().getServer())) {
-            this.hellDives.remove(id);
+    @Override
+    public void activate(ServerPlayerEntity player, AbilitySlot slot) {
+        if (slot == AbilitySlot.PRIMARY) executeSeriousPunch(player);
+        else if (slot == AbilitySlot.SECONDARY) startHelldive(player);
+    }
+
+    private void executeSeriousPunch(ServerPlayerEntity player) {
+        if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+        PowerConfigs.SeriousPunch cfg = YPConfig.get().powers.seriousPunch;
+
+        Vec3d origin = player.getEyePos();
+        Vec3d forward = CombatUtil.safeLook(player);
+        double[] anglesDeg = {0.0, -30.0, 30.0};
+        int range = (int) Math.round(cfg.raycastRange);
+
+        for (double deg : anglesDeg) {
+            Vec3d dir = forward.rotateY((float) Math.toRadians(deg)).normalize();
+            carveTunnel(world, origin, dir, range);
+        }
+
+        Box area = player.getBoundingBox().expand(18.0);
+        for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, area, e -> CombatUtil.canHarm(player, e))) {
+            if (target.getEntityPos().distanceTo(player.getEntityPos()) > 18.0) continue;
+            target.damage(world, world.getDamageSources().playerAttack(player), 11.0f);
+            target.addStatusEffect(new StatusEffectInstance(StatusEffects.WEAKNESS, 80, 0));
+            FreezeSystem.freeze(target, FreezeSystem.Source.SERIOUS_PUNCH, 24);
+            Vec3d kb = target.getEntityPos().subtract(player.getEntityPos()).normalize().multiply(1.8);
+            target.setVelocity(kb.x, 0.65, kb.z);
+            ((EntityVelocityAccessor) target).invokeYppowersScheduleVelocityUpdate();
+        }
+
+        player.addStatusEffect(new StatusEffectInstance(StatusEffects.STRENGTH, 160, 1));
+        CooldownSystem.get(world.getServer()).set(player.getUuid(), CD_PUNCH, cfg.cooldownTicks);
+        VfxSystem.flash(world, origin.add(forward.multiply(2.0)));
+        VfxSystem.shockwave(world, "dust", ParticleTypes.EXPLOSION, ParticleTypes.CLOUD, player.getEntityPos().add(0, 1.0, 0), 6.0, 30);
+        VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.ENTITY_GENERIC_EXPLODE.value(), SoundCategory.PLAYERS, 2.0f, 0.6f);
+        player.sendMessage(Text.literal("SERIOUS PUNCH!").formatted(Formatting.RED, Formatting.BOLD), true);
+    }
+
+    private static void carveTunnel(ServerWorld world, Vec3d origin, Vec3d dir, int range) {
+        for (int step = 2; step <= range; step++) {
+            Vec3d center = origin.add(dir.multiply(step));
+            BlockPos base = BlockPos.ofFloored(center);
+            if (step % 4 == 0) {
+                VfxSystem.spawn(world, ParticleTypes.EXPLOSION, center.x, center.y, center.z, 1, 0.2, 0.2, 0.2, 0.0);
+            }
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        BlockPos pos = base.add(dx, dy, dz);
+                        if (!TimeDomainManager.mayModifyBlock(world, pos)) continue;
+                        var state = world.getBlockState(pos);
+                        if (!state.isAir() && !TempBlockSystem.isProtectedBlock(world, pos, state)) {
+                            world.setBlockState(pos, Blocks.AIR.getDefaultState(), 2);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private void startHelldive(ServerPlayerEntity player) {
+        if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+        PowerConfigs.SeriousPunch cfg = YPConfig.get().powers.seriousPunch;
+        Vec3d look = CombatUtil.safeLook(player);
+        double v = cfg.helldiveLaunchVelocity;
+        player.setVelocity(-look.x * v * 0.5, v * 1.15, -look.z * v * 0.5);
+        ((EntityVelocityAccessor) player).invokeYppowersScheduleVelocityUpdate();
+
+        HelldiveState hs = new HelldiveState();
+        hs.launched = true;
+        helldives.put(player.getUuid(), hs);
+        CooldownSystem.get(world.getServer()).set(player.getUuid(), CD_HELLDIVE, cfg.helldiveCooldownTicks);
+        VfxSystem.burst(world, ParticleTypes.FLAME, player.getEntityPos(), 16, 0.5, 0.1);
+        VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.ENTITY_WITHER_SHOOT, SoundCategory.PLAYERS, 1.0f, 0.7f);
+    }
+
+    private void triggerHelldiveImpact(ServerPlayerEntity player) {
+        helldives.remove(player.getUuid());
+        if (!(player.getEntityWorld() instanceof ServerWorld world)) return;
+        PowerConfigs.SeriousPunch cfg = YPConfig.get().powers.seriousPunch;
+
+        BlockPos center = player.getBlockPos();
+        int cr = cfg.helldiveCraterRadius;
+        int cd = cfg.helldiveCraterDepth;
+        for (int dx = -cr; dx <= cr; dx++) {
+            for (int dz = -cr; dz <= cr; dz++) {
+                if (dx * dx + dz * dz > cr * cr) continue;
+                for (int dy = 0; dy >= -cd; dy--) {
+                    BlockPos p = center.add(dx, dy, dz);
+                    if (!TimeDomainManager.mayModifyBlock(world, p)) continue;
+                    var st = world.getBlockState(p);
+                    if (!st.isAir() && !TempBlockSystem.isProtectedBlock(world, p, st)) {
+                        world.setBlockState(p, Blocks.AIR.getDefaultState(), 2);
+                    }
+                }
+            }
+        }
+
+        Box area = player.getBoundingBox().expand(cfg.helldiveRadius);
+        for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, area, e -> CombatUtil.canHarm(player, e))) {
+            if (target.getEntityPos().distanceTo(player.getEntityPos()) > cfg.helldiveRadius) continue;
+            target.damage(world, world.getDamageSources().playerAttack(player), (float) cfg.helldiveDamage);
+            Vec3d out = target.getEntityPos().subtract(player.getEntityPos()).normalize();
+            target.setVelocity(out.x * 1.4, 0.9, out.z * 1.4);
+            ((EntityVelocityAccessor) target).invokeYppowersScheduleVelocityUpdate();
+        }
+
+        VfxSystem.flash(world, player.getEntityPos());
+        VfxSystem.shockwave(world, ParticleTypes.FLAME, ParticleTypes.EXPLOSION, player.getEntityPos().add(0, 0.2, 0), cfg.helldiveRadius, 36);
+        VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.ENTITY_GENERIC_EXPLODE.value(), SoundCategory.PLAYERS, 1.8f, 0.7f);
+    }
+
+    @Override
+    public boolean cancelFallDamage(ServerPlayerEntity player, float fallDistance, float damageMultiplier) {
+        return helldives.containsKey(player.getUuid());
+    }
+
+    @Override
+    public float modifyOutgoingDamage(ServerPlayerEntity attacker, Entity target, DamageSource source, float amount) {
+        if (!CombatUtil.isVanillaMeleeActive(attacker.getUuid())) return amount;
+        if (!attacker.getMainHandStack().isEmpty() || !(target instanceof LivingEntity)) return amount;
+        MomentumState m = momentum.get(attacker.getUuid());
+        if (m == null || !target.getUuid().equals(m.targetId) || m.stacks <= 0) return amount;
+        double bonus = 1.0 + m.stacks * YPConfig.get().powers.seriousPunch.momentumDamagePerStack;
+        return (float) (amount * bonus);
+    }
+
+    @Override
+    public void onAttack(ServerPlayerEntity attacker, Entity target) {
+        if (!attacker.getMainHandStack().isEmpty() || !(target instanceof LivingEntity) || !CombatUtil.canHarm(attacker, target)) {
             return;
-         }
-         if (--state.ticks <= 0 && !state.descending) {
-            state.descending = true;
-            state.ticks = 80;
-         }
+        }
+        PowerConfigs.SeriousPunch cfg = YPConfig.get().powers.seriousPunch;
+        MomentumState m = momentum.computeIfAbsent(attacker.getUuid(), ignored -> new MomentumState());
+        if (target.getUuid().equals(m.targetId)) {
+            m.stacks = Math.min(cfg.momentumMax, m.stacks + cfg.momentumGainPerHit);
+        } else {
+            m.targetId = target.getUuid();
+            m.stacks = Math.min(cfg.momentumMax, cfg.momentumGainPerHit);
+        }
+        m.decayTicks = cfg.momentumDecayTicks;
+    }
 
-         if (state.descending) {
-            Vec3d v = player.getVelocity();
-            player.setVelocity(v.x * 0.65, -2.2, v.z * 0.65);
-            ((EntityVelocityAccessor)player).invokeYppowersScheduleVelocityUpdate();
-            if (player.isOnGround() || state.ticks <= 0) {
-               this.performHellDiveImpact(player);
-               this.hellDives.remove(id);
+    @Override
+    public void onPlayerTick(ServerPlayerEntity player) {
+        UUID uuid = player.getUuid();
+        MomentumState m = momentum.get(uuid);
+        if (m != null) {
+            m.decayTicks--;
+            if (m.decayTicks <= 0) momentum.remove(uuid);
+        }
+
+        HelldiveState hs = helldives.get(uuid);
+        if (hs != null) {
+            MinecraftServer server = player.getEntityWorld().getServer();
+            if (server != null && GraceSystem.isActive(server)) {
+                helldives.remove(uuid);
+                return;
             }
-         }
-      }
-   }
-
-   private void performHellDiveImpact(ServerPlayerEntity player) {
-      ServerWorld cfg = player.getEntityWorld();
-      if (cfg instanceof ServerWorld) {
-         ServerWorld world = cfg;
-         if (player.getEntityWorld().getServer() != null) {
-            YPConfig cfgx = YPConfig.getInstance();
-            double radius = Math.max(1.0, cfgx.serious_punch_helldive_radius);
-            BlockPos center = player.getBlockPos();
-            cfg.spawnParticles(ParticleTypes.EXPLOSION_EMITTER, true, true, player.getX(), player.getY(), player.getZ(), 1, 0.0, 0.0, 0.0, 0.0);
-            cfg.spawnParticles(ParticleTypes.SONIC_BOOM, true, true, player.getX(), player.getY() + 0.2, player.getZ(), 1, 0.0, 0.0, 0.0, 0.0);
-            EpicVfx.cue(cfg, player.getId(), "serious_punch", "impact", player.getX(), player.getY(), player.getZ(), Vec3d.ZERO, 2.0F, 16, 0.35F);
-            EpicVfx.impact(cfg, player.getX(), player.getY(), player.getZ(), 2.0);
-            cfg.playSound(null, center, SoundEvents.ENTITY_GENERIC_EXPLODE.value(), SoundCategory.PLAYERS, 2.2F, 0.55F);
-            AllianceManager alliances = AllianceManager.get(cfg.getServer());
-            Box area = player.getBoundingBox().expand(radius, 2.0, radius);
-
-            for (Entity entity : cfg.getOtherEntities(player, area, e -> PowerCombatUtil.canHarm(player, e))) {
-               if (!(entity.squaredDistanceTo(player) > radius * radius)) {
-                  entity.damage(world, world.getDamageSources().playerAttack(player), (float)Math.max(0.0, cfgx.serious_punch_helldive_damage));
-                  Vec3d push = entity.getEntityPos().subtract(player.getEntityPos()).normalize().multiply(1.1).add(0.0, 0.65, 0.0);
-                  entity.addVelocity(push);
-                  ((EntityVelocityAccessor)entity).invokeYppowersScheduleVelocityUpdate();
-               }
+            hs.ticksAirborne++;
+            if (hs.ticksAirborne == 8) {
+                Vec3d look = CombatUtil.safeLook(player);
+                player.setVelocity(look.x * 1.4, -1.8, look.z * 1.4);
+                ((EntityVelocityAccessor) player).invokeYppowersScheduleVelocityUpdate();
             }
-
-            int craterRadius = Math.max(0, cfgx.serious_punch_helldive_crater_radius);
-            int depth = Math.max(0, cfgx.serious_punch_helldive_crater_depth);
-
-            for (int dx = -craterRadius; dx <= craterRadius; dx++) {
-               for (int dz = -craterRadius; dz <= craterRadius; dz++) {
-                  if (dx * dx + dz * dz <= craterRadius * craterRadius) {
-                     for (int dy = 0; dy < depth; dy++) {
-                        BlockPos pos = center.add(dx, -dy, dz);
-                        if (!world.isInBuildLimit(pos)
-                           || !world.getWorldBorder().contains(pos)
-                           || !TimeWarperDomainManager.mayModifyBlock(player, pos)) {
-                           continue;
-                        }
-                        BlockState block = world.getBlockState(pos);
-                        if (!block.isAir()
-                           && world.getBlockEntity(pos) == null
-                           && !block.isOf(Blocks.BEDROCK)
-                           && block.getHardness(world, pos) >= 0.0F) {
-                           world.breakBlock(pos, false);
-                        }
-                     }
-                  }
-               }
+            if (hs.ticksAirborne > 5 && player.isOnGround()) {
+                triggerHelldiveImpact(player);
+            } else if (hs.ticksAirborne > 100) {
+                helldives.remove(uuid);
             }
+        }
+    }
 
-            world.spawnParticles(ParticleTypes.CRIT, true, true, player.getX(), player.getY(), player.getZ(), 80, radius / 2.0, 0.3, radius / 2.0, 0.15);
-            player.sendMessage(
-               Text.literal("HELLDIVE impact! Momentum: " + this.momentum.getOrDefault(player.getUuid(), 0)).formatted(Formatting.RED, Formatting.BOLD), true
-            );
-            return;
-         }
-      }
-   }
+    @Override
+    public void onDeath(ServerPlayerEntity player) {
+        momentum.remove(player.getUuid());
+        helldives.remove(player.getUuid());
+    }
 
-   private static Vec3d rotateAroundY(Vec3d direction, double degrees) {
-      double radians = Math.toRadians(degrees);
-      double cos = Math.cos(radians);
-      double sin = Math.sin(radians);
-      return new Vec3d(direction.x * cos - direction.z * sin, direction.y, direction.x * sin + direction.z * cos).normalize();
-   }
+    @Override
+    public void onDisconnect(ServerPlayerEntity player) {
+        momentum.remove(player.getUuid());
+        helldives.remove(player.getUuid());
+    }
 
-   private static void destroyPunchTunnel(ServerPlayerEntity player, ServerWorld world, Vec3d start, Vec3d direction, int range) {
-      Vec3d up = new Vec3d(0.0, 1.0, 0.0);
-      Vec3d right = direction.crossProduct(up).normalize();
-      if (right.lengthSquared() < 0.1) {
-         up = new Vec3d(1.0, 0.0, 0.0);
-         right = direction.crossProduct(up).normalize();
-      }
+    @Override
+    public void onRemove(ServerPlayerEntity player) {
+        momentum.remove(player.getUuid());
+        helldives.remove(player.getUuid());
+    }
 
-      Vec3d realUp = right.crossProduct(direction).normalize();
-      EpicVfx.beam(world, ParticleTypes.END_ROD, start, start.add(direction.multiply(range)), 0.5);
-
-      for (int i = 0; i < range; i++) {
-         Vec3d center = start.add(direction.multiply(i));
-         if (i % 2 == 0) {
-            world.spawnParticles(ParticleTypes.SONIC_BOOM, true, true, center.x, center.y, center.z, 1, 0.0, 0.0, 0.0, 0.0);
-         }
-
-         for (int dx = -1; dx <= 1; dx++) {
-            for (int dy = -1; dy <= 1; dy++) {
-               BlockPos blockPos = BlockPos.ofFloored(center.add(right.multiply(dx)).add(realUp.multiply(dy)));
-               if (!world.isInBuildLimit(blockPos)
-                  || !world.getWorldBorder().contains(blockPos)
-                  || !TimeWarperDomainManager.mayModifyBlock(player, blockPos)) {
-                  continue;
-               }
-               BlockState state = world.getBlockState(blockPos);
-               if (!state.isAir()
-                  && world.getBlockEntity(blockPos) == null
-                  && !state.isOf(Blocks.BEDROCK)
-                  && state.getHardness(world, blockPos) >= 0.0F) {
-                  world.breakBlock(blockPos, false);
-               }
-            }
-         }
-      }
-   }
-
-   @Override
-   public void tick(ServerPlayerEntity player) {
-      UUID uuid = player.getUuid();
-      decrement(this.cooldowns, uuid);
-      decrement(this.hellDiveCooldowns, uuid);
-      int decay = this.momentumDecay.getOrDefault(uuid, 0);
-      if (decay > 0) {
-         this.momentumDecay.put(uuid, decay - 1);
-      } else if (this.momentum.getOrDefault(uuid, 0) > 0) {
-         int stacks = this.momentum.get(uuid) - 1;
-         if (stacks <= 0) {
-            this.momentum.remove(uuid);
-            this.momentumTarget.remove(uuid);
-            this.momentumDecay.remove(uuid);
-         } else {
-            this.momentum.put(uuid, stacks);
-            this.momentumDecay.put(uuid, Math.max(1, YPConfig.getInstance().serious_punch_momentum_decay_ticks));
-         }
-      }
-
-      this.tickHellDive(player);
-   }
-
-   private static void decrement(Map<UUID, Integer> map, UUID id) {
-      int n = map.getOrDefault(id, 0);
-      if (n > 0) {
-         map.put(id, n - 1);
-      }
-   }
-
-   @Override
-   public void onPlayerDisconnect(ServerPlayerEntity player) {
-      this.hellDives.remove(player.getUuid());
-   }
-
-   @Override
-   public void onPlayerDeath(ServerPlayerEntity player) {
-      UUID id = player.getUuid();
-      this.momentum.remove(id);
-      this.momentumDecay.remove(id);
-      this.momentumTarget.remove(id);
-      this.hellDives.remove(id);
-   }
-
-   @Override
-   public void onRemove(ServerPlayerEntity player) {
-      UUID id = player.getUuid();
-      this.cooldowns.remove(id);
-      this.hellDiveCooldowns.remove(id);
-      this.momentum.remove(id);
-      this.momentumDecay.remove(id);
-      this.momentumTarget.remove(id);
-      this.hellDives.remove(id);
-   }
-
-   @Override
-   public void clearCooldowns(UUID playerId) {
-      this.cooldowns.remove(playerId);
-      this.hellDiveCooldowns.remove(playerId);
-   }
-
-   private static final class FrozenEntity {
-      final Vec3d position;
-      final Vec3d velocity;
-      final float yaw;
-      final float pitch;
-      long expiresAt;
-
-      FrozenEntity(Entity entity, long expiresAt) {
-         this.position = entity.getEntityPos();
-         Vec3d savedVelocity = TimeWarperPower.getFrozenVelocity(entity);
-         if (savedVelocity == null) {
-            savedVelocity = IceEmperorPower.getFrozenVelocity(entity);
-         }
-
-         this.velocity = savedVelocity == null ? entity.getVelocity() : savedVelocity;
-         this.yaw = entity.getYaw();
-         this.pitch = entity.getPitch();
-         this.expiresAt = expiresAt;
-      }
-   }
-
-   @Override
-   public List<HudPill> hudPills(ServerPlayerEntity player, double energy) {
-      YPConfig cfg = YPConfig.getInstance();
-      UUID id = player.getUuid();
-      return List.of(
-         HudPill.ability(AbilityKey.PRIMARY, "Shockwave", this.cooldowns.getOrDefault(id, 0), cfg.serious_punch_cooldown_ticks, energy >= cfg.energy_cost_primary),
-         HudPill.ability(AbilityKey.SECONDARY, "HELLDIVE", this.hellDiveCooldowns.getOrDefault(id, 0), cfg.serious_punch_helldive_cooldown_ticks, energy >= cfg.energy_cost_secondary)
-      );
-   }
-
-   private static final class HellDiveState {
-      int ticks = 30;
-      boolean descending;
-
-      HellDiveState() {
-      }
-   }
+    @Override
+    public void onServerStopped(MinecraftServer server) {
+        momentum.clear();
+        helldives.clear();
+    }
 }

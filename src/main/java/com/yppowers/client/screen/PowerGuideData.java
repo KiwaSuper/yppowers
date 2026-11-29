@@ -1,177 +1,177 @@
 package com.yppowers.client.screen;
 
-import com.yppowers.core.AbilityKey;
-import com.yppowers.power.PowerType;
-import java.util.EnumMap;
-import java.util.List;
-import java.util.Map;
+import com.yppowers.core.AbilitySlot;
+import com.yppowers.core.PowerId;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 
-/** Complete in-game 17-power reference guide including 1.19.14 moves and Awakenings with live bound key labels. */
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+
+/** Structured in-game reference descriptions for all 17 powers under the compact 3-key + Sneak scheme. */
 @Environment(EnvType.CLIENT)
 public final class PowerGuideData {
-   public record AbilityEntry(AbilityKey key, String customTrigger, String name, String description) {
-      public static AbilityEntry key(AbilityKey key, String name, String desc) {
-         return new AbilityEntry(key, "", name, desc);
-      }
+    public record AbilityEntry(AbilitySlot slot, String customTrigger, String name, String description) {
+        public static AbilityEntry key(AbilitySlot slot, String name, String desc) {
+            return new AbilityEntry(slot, "", name, desc);
+        }
 
-      public static AbilityEntry trigger(String trigger, String name, String desc) {
-         return new AbilityEntry(null, trigger, name, desc);
-      }
-   }
+        public static AbilityEntry trigger(String trigger, String name, String desc) {
+            return new AbilityEntry(null, trigger, name, desc);
+        }
+    }
 
-   public record PowerEntry(PowerType type, String role, List<String> passives, List<AbilityEntry> abilities) {
-   }
+    public record PowerEntry(PowerId id, String role, List<String> passives, List<AbilityEntry> abilities) {}
 
-   private static final Map<PowerType, PowerEntry> ENTRIES = new EnumMap<>(PowerType.class);
+    private static final Map<PowerId, PowerEntry> ENTRIES = new EnumMap<>(PowerId.class);
 
-   static {
-      put(PowerType.DIVINITY, "Zone defense, damage absorption & reflect",
-         List.of("Soulbound Unbreakable Shield; stores blocked/deflected damage.", "Awakening unlocks stronger dome & burst reflection."),
-         List.of(
-            AbilityEntry.key(AbilityKey.PRIMARY, "Barrier Dome", "Repels enemies/projectiles and heals allies inside."),
-            AbilityEntry.key(AbilityKey.SECONDARY, "Damage Reflect", "Unleashes stored absorbed damage at enemies."),
-            AbilityEntry.key(AbilityKey.AWAKENING, "Awakening", "Activates awakened Divinity power once unlocked.")));
+    static {
+        put(PowerId.DIVINITY, "Defensive zone control & team support",
+                List.of("Reflects 25% damage (40% Awakened); stores dome damage (up to 14-18 HP) for burst.", "Soulbound Unbreakable shield; Awakened dome +2 radius."),
+                List.of(AbilityEntry.key(AbilitySlot.PRIMARY, "Barrier Dome", "Repels enemies/projectiles, heals allies, and releases stored damage on end.")));
 
-      put(PowerType.GOAT, "Extreme speed, super jumps & Overdrive",
-         List.of("+5 hearts, Jump Boost, ramping sprint speed with yellow wake."),
-         List.of(
-            AbilityEntry.key(AbilityKey.TERTIARY, "Overdrive", "Massive speed/jump/damage burst; defers damage to Debt."),
-            AbilityEntry.key(AbilityKey.ALTERNATE, "Toggle Passives", "Free persistent toggle for GOAT passives."),
-            AbilityEntry.key(AbilityKey.AWAKENING, "Ramming Awakening", "Break blocks at max speed (confirm with F6).")));
+        put(PowerId.GOAT, "High-speed mobility, burst Overdrive & Ram Awakening",
+                List.of("+3 hearts, Jump Boost, boosted jumps with fall protection.", "Smooth ramping sprint speed up to 2.6x with yellow wake; -10% melee dmg."),
+                List.of(
+                        AbilityEntry.key(AbilitySlot.PRIMARY, "Overdrive", "Speed/jump/damage boost; defers mitigated damage into capped Debt."),
+                        AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Toggle Passives", "Free persistent toggle for all GOAT passive traits."),
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "High-Speed Ram", "Awakening (confirm F6): unstoppable ramming rush (unlocks Yummy Kebab!).")));
 
-      put(PowerType.TIME_WARPER, "Time control, private domain & clones",
-         List.of("Collect Time & Golden Shards; private Time Domain & Portable Chunks."),
-         List.of(
-            AbilityEntry.key(AbilityKey.PRIMARY, "Time Stop / Clone", "TIME: freeze area. REALITY: summon Time Clone (3 Shards)."),
-            AbilityEntry.key(AbilityKey.SECONDARY, "Global Rewind", "Rewinds players 25s back in position, world, and HP."),
-            AbilityEntry.key(AbilityKey.TERTIARY, "Black Hole", "Hold to sustain an item/terrain-charged singularity."),
-            AbilityEntry.key(AbilityKey.ALTERNATE, "Switch Form", "Cycles TIME and REALITY forms."),
-            AbilityEntry.key(AbilityKey.CHUNK_DUPING_DOMAIN, "Chunk Domain", "Opens Time Warper Chunk Duping Domain."),
-            AbilityEntry.key(AbilityKey.PORTABLE_CHUNK_SWAP, "Swap Chunk", "Swaps stored portable chunk with target.")));
+        put(PowerId.TIME_WARPER, "Battlefield control, rewinds, clones & Time Domain",
+                List.of("Collect Time Shards from mob kills; Golden Shards drop from bosses.", "Clones pause lifespan offline and never drop equipment."),
+                List.of(
+                        AbilityEntry.key(AbilitySlot.PRIMARY, "Time Stop / Time Clone", "TIME: freeze entities/projectiles. REALITY: summon Time Clone (3 Shards)."),
+                        AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Switch Form", "Cycles TIME and REALITY forms."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY, "Rewind / Elite Clone", "TIME: 25s Global Rewind. REALITY: summon Elite Clone (1 Golden Shard)."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY_ALT, "Capture / Swap Chunk", "Awakened: captures terrain blocks (dupe-safe), then swaps them back in."),
+                        AbilityEntry.key(AbilitySlot.ULTIMATE, "Black Hole", "Summons an item/terrain-charged singularity."),
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "Time Domain", "Awakening: warp into your private Time Domain dimension.")));
 
-      put(PowerType.GAMBIT, "Portals, Pocket Domain & structure warps",
-         List.of("Safe return tracking restores players cleanly from domains."),
-         List.of(
-            AbilityEntry.key(AbilityKey.PRIMARY, "Gateway", "Forward End Portal launching 25-50 blocks safely."),
-            AbilityEntry.key(AbilityKey.SECONDARY, "Pocket Domain", "Pulls nearby players into your boosted arena dimension."),
-            AbilityEntry.key(AbilityKey.AWAKENING, "Structure Warp", "Opens structure teleport catalog once awakened.")));
+        put(PowerId.GAMBIT, "Portal mobility, Pocket Domain & Structure Warp",
+                List.of("Safe return tracking restores players cleanly on domain end, death, or reconnect."),
+                List.of(
+                        AbilityEntry.key(AbilitySlot.PRIMARY, "Gateway", "Short-lived End Portal launching you 25-50 blocks forward safely."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY, "Pocket Domain", "Pulls nearby players into your 45s boosted arena dimension."),
+                        AbilityEntry.key(AbilitySlot.ULTIMATE, "Random Portal", "Spawns a particle portal warping entrants to a random safe spot."),
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "Structure Warp", "Awakening: opens a menu to warp to major world structures.")));
 
-      put(PowerType.PUNCH, "Destructive melee & shockwave craters",
-         List.of("Bare-fist hits on the same target stack Momentum."),
-         List.of(
-            AbilityEntry.key(AbilityKey.PRIMARY, "Serious Punch", "3-way tunneling shockwave fan + Strength III."),
-            AbilityEntry.key(AbilityKey.SECONDARY, "HELLDIVE", "Launches up and slams down into a crater blast."),
-            AbilityEntry.key(AbilityKey.AWAKENING, "Awakened Blast", "Devastating shockwave explosion around you.")));
+        put(PowerId.PUNCH, "Destructive melee, shockwaves & Omni-Punch",
+                List.of("Bare-fist hits on the same target stack Momentum (+8% melee per stack, up to 6x)."),
+                List.of(
+                        AbilityEntry.key(AbilitySlot.PRIMARY, "Serious Punch", "3-way tunneling shockwave fan + stun + Strength II."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY, "HELLDIVE", "Aerial crater slam with no fall damage."),
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "Omni-Punch", "Awakening (confirm F6): carves a massive corridor ahead with heavy damage.")));
 
-      put(PowerType.POSEIDON, "Water dominance, trident & ocean sink",
-         List.of("Huge water buffs + soulbound Unbreakable Trident."),
-         List.of(
-            AbilityEntry.key(AbilityKey.PRIMARY, "Trident Mode", "Switches Trident between Riptide III & Loyalty + Channeling."),
-            AbilityEntry.key(AbilityKey.SECONDARY, "Tsunami", "Expanding water wave damaging & stunning enemies."),
-            AbilityEntry.key(AbilityKey.ALTERNATE, "Turbo Swim", "Toggles high-speed water propulsion."),
-            AbilityEntry.key(AbilityKey.AWAKENING, "Poseidon Sink", "Opens terrain-sink confirmation menu once awakened.")));
+        put(PowerId.POSEIDON, "Water dominance, Tsunami & Ocean Sink",
+                List.of("In water: Water Breathing, Dolphin's Grace, Regen III, +15% dmg, no hunger drain.", "On land: -10% speed and Weakness. Soulbound Unbreakable Trident."),
+                List.of(
+                        AbilityEntry.key(AbilitySlot.PRIMARY, "Trident Mode", "Switches Trident between Riptide III and Loyalty III + Channeling."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY, "Tsunami", "Unleashes an expanding water wave damaging & stunning enemies."),
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "Ocean Sink", "Awakening (confirmed via UI): floods nearby non-protected terrain.")));
 
-      put(PowerType.SHADOW_ARCHER, "Special arrows, bow modes & mob morphs",
-         List.of("Kill mobs to unlock morphs; unlock 9+ special arrow types."),
-         List.of(
-            AbilityEntry.key(AbilityKey.TERTIARY, "Morph Menu", "Searchable, filterable mob morph & arrow menu."),
-            AbilityEntry.key(AbilityKey.QUATERNARY, "Cycle Arrow", "Cycles unlocked special arrows."),
-            AbilityEntry.key(AbilityKey.SHADOW_ARCHER_SPECIAL_ARROWS, "Toggle Arrows", "Enable/disable special arrow firing."),
-            AbilityEntry.key(AbilityKey.SHADOW_ARCHER_ARROW_SWAP, "Arrow Swap", "Teleport/swap with your latest fired arrow."),
-            AbilityEntry.key(AbilityKey.SHADOW_ARCHER_BOW_MODE, "Bow Mode", "Swap bow between Infinity & Mending.")));
+        put(PowerId.SHADOW_ARCHER, "Special arrows, Arrow Swap & mob morphing",
+                List.of("Carry 8 arrows + catalyst to unlock special arrows; kill any mob to unlock its morph."),
+                List.of(
+                        AbilityEntry.key(AbilitySlot.PRIMARY, "Cycle Arrow / Morph Skill 1", "Human: cycles special arrow types. Morphed: Morph active ability."),
+                        AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Spec. Arrows / Unmorph", "Human: toggles special arrows ON/OFF. Morphed: instant return to Human."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY, "Arrow Swap / Morph Skill 2", "Human: swaps with latest arrow. Morphed: Morph secondary buff."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY_ALT, "Bow Mode / Arrow Swap", "Human: cycles Bow Modes (Power/Punch/Flame). Morphed: Arrow Swap."),
+                        AbilityEntry.key(AbilitySlot.ULTIMATE, "Morph Menu", "Opens the searchable, category-filtered mob morph catalog."),
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "Shadow Barrage", "Awakening: unleashes a wide high-speed arrow volley.")));
 
-      put(PowerType.BOOTS_SKY, "Survival flight, elytra safety & Raigo",
-         List.of("Soulbound Netherite Flight Boots + Elytra wall-crash immunity."),
-         List.of(
-            AbilityEntry.key(AbilityKey.PRIMARY, "Flight Toggle", "Toggle flight (or double-tap Jump)."),
-            AbilityEntry.key(AbilityKey.ALTERNATE, "Raigo", "Charges a sky thunder orb for heavy lightning strikes."),
-            AbilityEntry.key(AbilityKey.BOOTS_FEATHER_FALLING, "Feather Fall", "Free persistent Feather Falling IV toggle.")));
+        put(PowerId.BOOTS_SKY, "Survival flight & orbital thunder strikes",
+                List.of("Soulbound Unbreakable Netherite Boots; Awakened doubles flight recharge rate.", "Automatic Slow Falling if flight stops in mid-air."),
+                List.of(
+                        AbilityEntry.key(AbilitySlot.PRIMARY, "Flight Toggle", "Toggle survival flight while wearing Boots of the Sky (or 2x Jump)."),
+                        AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Feather Fall Toggle", "Free persistent toggle for Feather Falling IV."),
+                        AbilityEntry.key(AbilitySlot.ULTIMATE, "Raigo", "Charges a sky thunder orb at your look target for lightning strikes.")));
 
-      put(PowerType.DELETION, "Extreme knockback & place swapping",
-         List.of("Vanilla Sticks launch enemies with wall-impact explosions."),
-         List.of(
-            AbilityEntry.trigger("Attack w/ Stick", "Stick Launch", "Launches enemies across the map into walls."),
-            AbilityEntry.key(AbilityKey.DELETION_SWAP, "Swap Places", "Instantly swaps positions with your aimed target.")));
+        put(PowerId.DELETION, "Extreme knockback, Position Swap & wall punishment",
+                List.of("Awakened: +35% wall impact damage and 30% shorter Stick Launch cooldown."),
+                List.of(
+                        AbilityEntry.trigger("Attack w/ Stick", "Stick Launch", "Launches enemies across the map; wall impacts explode for bonus damage."),
+                        AbilityEntry.key(AbilitySlot.PRIMARY, "Position Swap", "Swaps positions with a looked-at target up to 32 blocks away.")));
 
-      put(PowerType.FIRE_GOD, "Fire/lava immunity, Blaze beam & Wither Ascendance",
-         List.of("Fire/lava immune + clear lava vision; Nether mob truce; soulbound Ember."),
-         List.of(
-            AbilityEntry.key(AbilityKey.PRIMARY, "Ghast Cannon", "Fires an explosive Ghast fireball."),
-            AbilityEntry.key(AbilityKey.SECONDARY, "Ember Guard", "Summons allied Blaze bodyguards."),
-            AbilityEntry.key(AbilityKey.TERTIARY, "Cinder Sentinel", "Summons allied Wither Skeleton guards."),
-            AbilityEntry.key(AbilityKey.QUATERNARY, "Blaze Barrage", "Hold to fire a continuous stream of fireballs."),
-            AbilityEntry.key(AbilityKey.WITHER_ASCENDANCE_SKULL, "Wither Skulls", "In Wither Ascendance: fires explosive Wither Skull volley.")));
+        put(PowerId.FIRE_GOD, "Fire immunity, summons & Wither Ascendance",
+                List.of("Immune to fire/lava + clear lava vision; Nether mobs ignore you.", "Soulbound Ember burns as furnace fuel."),
+                List.of(
+                        AbilityEntry.key(AbilitySlot.PRIMARY, "Ghast Cannon / Wither Skull", "Fires Ghast fireball (or rapid Wither Skulls during Wither Ascendance!)."),
+                        AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Ghast Cannon (Backup)", "Always fires a Ghast Cannon blast even while in Wither Form."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY, "Ember Guard", "Summons an allied Blaze bodyguard."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY_ALT, "Cinder Sentinel", "Summons an allied Wither Skeleton bodyguard."),
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "Wither Ascendance", "Awakening: grants flight + Resistance + Absorption + Wither Skulls on G!")));
 
-      put(PowerType.ICE_EMPEROR, "Freeze prisons, 3 stances & Heat Blast",
-         List.of("Glacial Aura freezes water/mobs, +20% dmg on ice."),
-         List.of(
-            AbilityEntry.key(AbilityKey.PRIMARY, "Absolute Zero", "Freezes nearby enemies in temporary packed-ice prisons."),
-            AbilityEntry.key(AbilityKey.SECONDARY, "Ice Meteor", "Calls down a freezing meteor at your look point."),
-            AbilityEntry.key(AbilityKey.TERTIARY, "Frost Guards", "Summons Polar Bear bodyguards."),
-            AbilityEntry.key(AbilityKey.ICE_EMPEROR_FORM, "Cycle Form", "Switches Armoured, Stealth, and Assassin stances."),
-            AbilityEntry.key(AbilityKey.ICE_HEAT_BLAST, "Heat Blast", "Dumps all Energy into a fiery blast (60s Ice lockout).")));
+        put(PowerId.ICE_EMPEROR, "Area freeze, stances & frost bodyguards",
+                List.of("Glacial Aura freezes still water, chills mobs, leaves ice trail, +20% dmg on ice.", "Awakened: +3 radius Absolute Zero & Resistance I while standing on ice."),
+                List.of(
+                        AbilityEntry.key(AbilitySlot.PRIMARY, "Absolute Zero", "Frost wave freezing enemies in temporary packed-ice prisons."),
+                        AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Cycle Form", "Switches Armoured, Stealth, and Assassin stances."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY, "Frost Guards", "Summons Polar Bear guards."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY_ALT, "Glacial Field Toggle", "Free toggle for Glacial Field passives & stances."),
+                        AbilityEntry.key(AbilitySlot.ULTIMATE, "Ice Meteor", "Calls down a freezing meteor strike at your look point."),
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "Heat Blast", "Dumps all Energy for a fiery blast; locks Ice abilities for 30s.")));
 
-      put(PowerType.THOR, "Storm mobility & lightning melee",
-         List.of("Permanent Speed II, total lightning immunity, soulbound enchanted Mace."),
-         List.of(
-            AbilityEntry.trigger("Hold RMB (Mace)", "Riptide Anywhere", "Hold & release right-click to launch without water."),
-            AbilityEntry.trigger("Melee (Mace)", "Lightning Strike", "Melee hits strike non-allied targets with lightning.")));
+        put(PowerId.THOR, "Storm mobility, lightning melee & Stormbreaker Call",
+                List.of("Permanent Speed II and complete lightning immunity (even during Grace).", "Soulbound Unbreakable enchanted Mace."),
+                List.of(
+                        AbilityEntry.trigger("Hold RMB (Mace)", "Riptide Anywhere", "Hold & release right-click to launch like Riptide III without water."),
+                        AbilityEntry.trigger("Melee (Mace)", "Lightning Strike", "Melee hits call down attributed cosmetic lightning."),
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "Stormbreaker Call", "Awakening: rains lightning strikes down on nearby enemies.")));
 
-      put(PowerType.FALLOUT_WARRIOR, "Radioactive squad, pools & aura",
-         List.of("All summons and zones respect alliances automatically."),
-         List.of(
-            AbilityEntry.key(AbilityKey.PRIMARY, "Rad Squad", "Deploys Healer, Defender & Assassin minions."),
-            AbilityEntry.key(AbilityKey.SECONDARY, "Toxic Pool", "Creates a poison/slow zone."),
-            AbilityEntry.key(AbilityKey.ALTERNATE, "Rad Aura", "Free toggle healing allies & poisoning enemies."),
-            AbilityEntry.key(AbilityKey.AWAKENING, "Fallout Bomb", "Detonates a toxic blast & empowers minions.")));
+        put(PowerId.FALLOUT_WARRIOR, "Radioactive support aura, squad & Nuclear Legion",
+                List.of("All summons and zones respect alliances automatically."),
+                List.of(
+                        AbilityEntry.key(AbilitySlot.PRIMARY, "Rad Squad", "Deploys Healer, Defender, and Vindicator Assassin minions."),
+                        AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Rad Aura", "Free toggle: heals nearby allies and poisons enemies."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY, "Toxic Pool", "Creates a poison/slow zone."),
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "Nuclear Legion", "Awakening: deploys empowered Legionnaires + mega Toxic Pool.")));
 
-      put(PowerType.SPIDEY, "Web grappling, Rage & dive combos",
-         List.of("Soulbound Web Slingers (RMB sling, Sneak+RMB web shot)."),
-         List.of(
-            AbilityEntry.key(AbilityKey.PRIMARY, "Web Sling", "Grapple pull toward aimed blocks; resets fall damage."),
-            AbilityEntry.key(AbilityKey.SECONDARY, "Web Grenade", "Slows & poisons targets in a web cloud."),
-            AbilityEntry.key(AbilityKey.TERTIARY, "Rage Mode", "Boosts speed, web pull, & melee (+30%)."),
-            AbilityEntry.key(AbilityKey.QUATERNARY, "Spider Dive", "Aerial lunge chaining up to 4 rebounds."),
-            AbilityEntry.key(AbilityKey.ALTERNATE, "Auto-MLG", "Free toggle auto-placing temporary cobwebs on falls.")));
+        put(PowerId.SPIDEY, "Grappling traversal, rage, dive chains & Web Storm",
+                List.of("Soulbound Web Slingers item triggers Web Sling on right-click."),
+                List.of(
+                        AbilityEntry.key(AbilitySlot.PRIMARY, "Web Sling", "Free grapple pull toward aimed blocks; resets fall distance."),
+                        AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Auto-MLG Toggle", "Free persistent toggle for automatic falling cobweb saves."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY, "Web Grenade", "Deploys a slowing/poisoning web cloud at look target."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY_ALT, "Spider Dive", "Aerial lunge rebounding up to a 3-hit combo (H or Shift+H to chain)."),
+                        AbilityEntry.key(AbilitySlot.ULTIMATE, "Rage Mode", "Boosts speed, web pull, & melee (+22%); causes Heart Palpitations after."),
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "Web Storm", "Awakening: ensnares all nearby enemies in temporary cobwebs.")));
 
-      put(PowerType.SPIRIT_CHANNELER, "Unlockable spirit summons & shadow step",
-         List.of("Unlock Wolf, Guardian & Wither Skeleton spirits (max 6 active)."),
-         List.of(
-            AbilityEntry.key(AbilityKey.PRIMARY, "Summon Spirit", "Calls your selected spirit companion."),
-            AbilityEntry.key(AbilityKey.SECONDARY, "Shadow Step", "Short-range blink along your look line."),
-            AbilityEntry.key(AbilityKey.TERTIARY, "Restless Shadows", "Darkness shadow (rogue hazard if cast under 75 Energy)."),
-            AbilityEntry.key(AbilityKey.QUATERNARY, "Cycle Spirit", "Cycles unlocked spirit forms.")));
+        put(PowerId.SPIRIT_CHANNELER, "Unlockable spirit summons & shadow ultimate",
+                List.of("Kill Wolf+Bone, Guardian+Prismarine Shard, or Wither Skeleton+Phantom Membrane to unlock.", "Awakened: max active spirits increased from 3 to 4."),
+                List.of(
+                        AbilityEntry.key(AbilitySlot.PRIMARY, "Summon Spirit", "Calls your selected unlocked spirit."),
+                        AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Cycle Spirit", "Cycles through unlocked spirit forms."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY, "Shadow Step", "Short-range blink teleport along your look line + brief stealth."),
+                        AbilityEntry.key(AbilitySlot.ULTIMATE, "Restless Shadows", "Invisible Darkness shadow (low Energy cast is hazardous!).")));
 
-      put(PowerType.ILLUSIONIST, "Spatial erasure, telekinesis & Celestial Pull",
-         List.of("Passively attracts nearby dropped items & XP."),
-         List.of(
-            AbilityEntry.key(AbilityKey.PRIMARY, "Spatial Erasure", "Arms next block RMB to temporarily erase a 3x3x3 area."),
-            AbilityEntry.key(AbilityKey.SECONDARY, "Psychokinetic Grip", "Grabs and holds entities/items mid-air."),
-            AbilityEntry.key(AbilityKey.TERTIARY, "Celestial Pull", "Spawns a hollow moon & crashes it in a crater blast."),
-            AbilityEntry.key(AbilityKey.QUATERNARY, "Throw Grip", "Launches gripped target forward."),
-            AbilityEntry.key(AbilityKey.ALTERNATE, "Cloud Flight", "Toggles Illusionist cloud flight / grip distance.")));
+        put(PowerId.ILLUSIONIST, "Spatial erasure, telekinesis & gravity well",
+                List.of("Passively attracts nearby dropped items & XP. Awakened: +4 Grip range & passive Slow Falling."),
+                List.of(
+                        AbilityEntry.key(AbilitySlot.PRIMARY, "Spatial Erasure", "Temporarily erases a 3x3x3 region (damages on restore)."),
+                        AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Grip Distance", "Cycles telekinetic hold distance."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY, "Psychokinetic Grip", "Grabs an entity/item in front of you and holds it mid-air."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY_ALT, "Throw Grip", "Launches the gripped target forward (or LMB attack)."),
+                        AbilityEntry.key(AbilitySlot.ULTIMATE, "Celestial Pull", "Spawns a hollow moon gravity well that crashes down.")));
 
-      put(PowerType.KITSUNE, "Giant Kitsune form, Foxfire & Carry/Tunnel",
-         List.of("Giant Fox places blocks up to 16 blocks away in air."),
-         List.of(
-            AbilityEntry.key(AbilityKey.PRIMARY, "Claw Swipe", "Giant Fox: sweeping knockback applying Foxfire."),
-            AbilityEntry.key(AbilityKey.SECONDARY, "Foxfire Burst", "Giant Fox: long-range blue soul-fire beam."),
-            AbilityEntry.key(AbilityKey.TERTIARY, "Spirit Pounce", "Giant Fox: targeted leap strike."),
-            AbilityEntry.key(AbilityKey.QUATERNARY, "Detonation", "Explodes all enemies burning with Foxfire."),
-            AbilityEntry.key(AbilityKey.ALTERNATE, "Giant Kitsune", "Transforms into a fast giant fox."),
-            AbilityEntry.key(AbilityKey.KITSUNE_CARRY, "Carry / Tunnel", "Carry allies/enemies, mount, or dig tunnels.")));
-   }
+        put(PowerId.KITSUNE, "Foxfire DoT, Carry/Tunnel & Giant Kitsune",
+                List.of("In Giant Fox form: long-range block placement & soul-fire trails. Awakened: +40% duration."),
+                List.of(
+                        AbilityEntry.key(AbilitySlot.PRIMARY, "Claw Swipe", "Giant Fox: sweeping melee knockback applying Foxfire."),
+                        AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Carry / Tunnel", "Giant Fox: carries aimed target, or burrows a 4-block Fox Tunnel."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY, "Foxfire Burst", "Giant Fox: long-range supernatural flame beam."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY_ALT, "Foxfire Detonation", "Explodes all targets currently burning with Foxfire."),
+                        AbilityEntry.key(AbilitySlot.ULTIMATE, "Spirit Pounce", "Giant Fox: targeted leap strike."),
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "Giant Kitsune", "Transforms into a fast giant fox.")));
+    }
 
-   private PowerGuideData() {
-   }
+    private PowerGuideData() {}
 
-   private static void put(PowerType type, String role, List<String> passives, List<AbilityEntry> abilities) {
-      ENTRIES.put(type, new PowerEntry(type, role, passives, abilities));
-   }
+    private static void put(PowerId id, String role, List<String> passives, List<AbilityEntry> abilities) {
+        ENTRIES.put(id, new PowerEntry(id, role, passives, abilities));
+    }
 
-   public static PowerEntry get(PowerType type) {
-      return ENTRIES.get(type);
-   }
+    public static PowerEntry get(PowerId id) {
+        return ENTRIES.get(id);
+    }
 }

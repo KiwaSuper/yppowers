@@ -1,27 +1,26 @@
 package com.yppowers.power.poseidon;
-import com.yppowers.core.AbilityKey;
-import com.yppowers.core.HudPill;
-import com.yppowers.system.EpicVfx;
 
-import com.yppowers.alliance.AllianceManager;
-import com.yppowers.command.GraceManager;
+import com.yppowers.YPPowersMod;
+import com.yppowers.config.PowerConfigs;
 import com.yppowers.config.YPConfig;
-import com.yppowers.item.YPItemData;
+import com.yppowers.core.AbilitySlot;
+import com.yppowers.core.AbilitySpec;
+import com.yppowers.core.Power;
+import com.yppowers.core.PowerId;
+import com.yppowers.item.ItemMarkerUtil;
 import com.yppowers.mixin.EntityVelocityAccessor;
-import com.yppowers.power.Power;
-import com.yppowers.power.PowerManager;
-import com.yppowers.power.PowerType;
-import com.yppowers.system.PowerCombatUtil;
-import java.util.EnumSet;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
+import com.yppowers.power.timewarper.TimeDomainManager;
+import com.yppowers.progression.AwakeningSystem;
+import com.yppowers.system.CombatUtil;
+import com.yppowers.system.CooldownSystem;
+import com.yppowers.system.FreezeSystem;
+import com.yppowers.system.SoulboundItemSystem;
+import com.yppowers.system.TempBlockSystem;
+import com.yppowers.system.TestModeSystem;
+import com.yppowers.system.VfxSystem;
+import net.minecraft.block.Blocks;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.component.type.ItemEnchantmentsComponent;
-import net.minecraft.enchantment.Enchantment;
 import net.minecraft.enchantment.EnchantmentHelper;
 import net.minecraft.enchantment.Enchantments;
 import net.minecraft.entity.Entity;
@@ -29,19 +28,14 @@ import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.attribute.EntityAttributeInstance;
 import net.minecraft.entity.attribute.EntityAttributeModifier;
 import net.minecraft.entity.attribute.EntityAttributes;
-import net.minecraft.entity.attribute.EntityAttributeModifier.Operation;
 import net.minecraft.entity.damage.DamageSource;
-import net.minecraft.entity.damage.DamageTypes;
-import net.minecraft.entity.effect.StatusEffect;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.particle.ParticleTypes;
-import net.minecraft.registry.Registry;
 import net.minecraft.registry.RegistryKeys;
-import net.minecraft.registry.entry.RegistryEntry;
-import net.minecraft.registry.tag.FluidTags;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
@@ -52,708 +46,349 @@ import net.minecraft.util.Identifier;
 import net.minecraft.util.Unit;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
-import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Vec3d;
 
-public class PoseidonPower extends Power {
-   private final Map<UUID, Integer> swapCooldowns = new HashMap<>();
-   private final Map<UUID, Integer> tsunamiCooldowns = new HashMap<>();
-   private final Map<UUID, PoseidonPower.TsunamiWaveState> activeTsunamiWaves = new HashMap<>();
-   private final Set<UUID> highSpeedModeEnabled = new HashSet<>();
-   private final Set<UUID> highSpeedModifierApplied = new HashSet<>();
-   private static final int EFFECT_REFRESH_TICKS = 40;
-   private final Map<UUID, Map<PoseidonPower.WaterEffect, PoseidonPower.EffectLease>> waterEffectLeases = new HashMap<>();
-   private final Map<UUID, Map<PoseidonPower.LandEffect, PoseidonPower.EffectLease>> landEffectLeases = new HashMap<>();
-   private static final Identifier LAND_SPEED_ID = Identifier.of("yppowers", "poseidon_land_weakness");
-   private static final Identifier HIGH_SPEED_SWIM_ID = Identifier.of("yppowers", "poseidon_high_speed_swim");
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
-   @Override
-   public PowerType getType() {
-      return PowerType.POSEIDON;
-   }
+/**
+ * Poseidon: water dominance passives (Dolphin's Grace, Water Breathing, Regen V, Haste/Res/Strength,
+ * hunger protection, +20% water combat), land penalties, mode-swapping soulbound Trident (G/R), and Tsunami (H).
+ */
+public final class PoseidonPower extends Power {
+    private static final String CD_SWAP = "poseidon_swap";
+    private static final String CD_TSUNAMI = "poseidon_tsunami";
+    private static final String TRIDENT_TAG = "poseidon_trident";
+    private static final String KEY_RIPTIDE = "YPPoseidonRiptide";
+    private static final Identifier MOD_LAND_SLOW = Identifier.of(YPPowersMod.MOD_ID, "poseidon_land_slow");
 
-   @Override
-   public void tick(ServerPlayerEntity player) {
-      UUID uuid = player.getUuid();
-      this.tickCooldown(this.swapCooldowns, uuid);
-      this.tickCooldown(this.tsunamiCooldowns, uuid);
-      this.tickTsunamiWave(player);
-      this.advanceEffectLeases(uuid);
-      if (!player.isAlive()) {
-         this.cleanupAllManagedEffects(player);
-         this.removeLandPenalty(player);
-         this.cleanupHighSpeedMode(player);
-      } else {
-         this.tickHighSpeedMode(player);
-         YPConfig config = YPConfig.getInstance();
-         if (isWaterConditionMet(player, config)) {
-            this.removeLandPenalty(player);
-            this.cleanupLandWeakness(player);
-            this.applyWaterEffect(player, PoseidonPower.WaterEffect.WATER_BREATHING, StatusEffects.WATER_BREATHING, 0);
-            this.applyWaterEffect(player, PoseidonPower.WaterEffect.DOLPHINS_GRACE, StatusEffects.DOLPHINS_GRACE, 0);
-            this.applyWaterEffect(
-               player, PoseidonPower.WaterEffect.REGENERATION, StatusEffects.REGENERATION, Math.max(0, config.poseidon_water_regeneration_amplifier)
-            );
-            if (config.poseidon_water_buffs_enabled) {
-               this.applyWaterEffect(player, PoseidonPower.WaterEffect.HASTE, StatusEffects.HASTE, config.poseidon_water_haste_amplifier);
-               this.applyWaterEffect(player, PoseidonPower.WaterEffect.RESISTANCE, StatusEffects.RESISTANCE, config.poseidon_water_resistance_amplifier);
-               this.applyWaterEffect(player, PoseidonPower.WaterEffect.STRENGTH, StatusEffects.STRENGTH, config.poseidon_water_strength_amplifier);
-            } else {
-               this.cleanupWaterEffects(
-                  player, EnumSet.of(PoseidonPower.WaterEffect.HASTE, PoseidonPower.WaterEffect.RESISTANCE, PoseidonPower.WaterEffect.STRENGTH)
-               );
+    private static final class ActiveTsunami {
+        final UUID ownerId;
+        final ServerWorld world;
+        final Vec3d origin;
+        final double maxRadius;
+        final int maxTicks;
+        final double damage;
+        final int stunTicks;
+        int tick;
+        final Set<UUID> hitEntities = new HashSet<>();
+
+        ActiveTsunami(UUID ownerId, ServerWorld world, Vec3d origin, double maxRadius, int maxTicks, double damage, int stunTicks) {
+            this.ownerId = ownerId;
+            this.world = world;
+            this.origin = origin;
+            this.maxRadius = maxRadius;
+            this.maxTicks = maxTicks;
+            this.damage = damage;
+            this.stunTicks = stunTicks;
+        }
+    }
+
+    private final List<ActiveTsunami> activeWaves = new ArrayList<>();
+
+    @Override
+    public PowerId id() {
+        return PowerId.POSEIDON;
+    }
+
+    @Override
+    public boolean hasActiveAwakening() {
+        return true;
+    }
+
+    @Override
+    public void onAwakeningActivate(ServerPlayerEntity player) {
+        AwakeningSystem.requestDestructiveConfirmation(player, PowerId.POSEIDON, "POSEIDON_SINK",
+                "Poseidon Awakening (Ocean Sink) will flood the terrain around you with ocean water!");
+        com.yppowers.network.YPNetworking.sendOpenPoseidonConfirm(player);
+    }
+
+    @Override
+    public void onAwakeningConfirm(ServerPlayerEntity player, String actionId) {
+        if ("POSEIDON_SINK".equals(actionId)) {
+            executeOceanSink(player);
+        }
+    }
+
+    public void executeOceanSink(ServerPlayerEntity player) {
+        if (player == null || !(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+        var cfg = YPConfig.get().awakenings;
+        int r = cfg.poseidonSinkRadius;
+        int depth = cfg.poseidonSinkDepth;
+        BlockPos center = player.getBlockPos();
+
+        for (int dx = -r; dx <= r; dx++) {
+            for (int dz = -r; dz <= r; dz++) {
+                if (dx * dx + dz * dz > r * r) continue;
+                for (int dy = 0; dy >= -depth; dy--) {
+                    BlockPos pos = center.add(dx, dy, dz);
+                    if (!TimeDomainManager.mayModifyBlock(world, pos)) continue;
+                    var state = world.getBlockState(pos);
+                    if (TempBlockSystem.isProtectedBlock(world, pos, state)) continue;
+                    if (!state.isAir() && !state.isOf(Blocks.WATER)) {
+                        world.setBlockState(pos, Blocks.WATER.getDefaultState(), 2);
+                    }
+                }
             }
-         } else {
-            this.cleanupWaterEffects(player, EnumSet.allOf(PoseidonPower.WaterEffect.class));
-            this.applyLandPenalty(player);
-            this.applyLeasedEffect(player, this.landEffectLeases, PoseidonPower.LandEffect.WEAKNESS, StatusEffects.WEAKNESS, 0, 40);
-         }
-      }
-   }
+        }
 
-   public static boolean isWaterConditionMet(ServerPlayerEntity player) {
-      return isWaterConditionMet(player, YPConfig.getInstance());
-   }
+        if (!TestModeSystem.isEnabled(player.getUuid())) {
+            CooldownSystem.get(world.getServer()).setPersistent(player.getUuid(), awakeningCooldownKey(), cfg.poseidonSinkCooldownSeconds * 20);
+        }
+        VfxSystem.shockwave(world, "frost", ParticleTypes.SPLASH, ParticleTypes.BUBBLE_POP, player.getEntityPos().add(0, 0.5, 0), r, 48);
+        VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.ENTITY_ELDER_GUARDIAN_CURSE, SoundCategory.PLAYERS, 1.5f, 0.7f);
+        player.sendMessage(Text.literal("OCEAN SINK UNLEASHED!").formatted(Formatting.AQUA, Formatting.BOLD), true);
+    }
 
-   private static boolean isWaterConditionMet(ServerPlayerEntity player, YPConfig config) {
-      String condition = config.poseidon_water_condition == null ? "TOUCHING" : config.poseidon_water_condition;
+    @Override
+    public List<AbilitySpec> hudAbilities(ServerPlayerEntity player) {
+        return List.of(
+                AbilitySpec.active(AbilitySlot.PRIMARY, "Trident Mode", CD_SWAP),
+                AbilitySpec.active(AbilitySlot.SECONDARY, "Tsunami", CD_TSUNAMI)
+        );
+    }
 
-      return switch (condition) {
-         case "SUBMERGED" -> player.isSubmergedInWater();
-         case "SWIMMING_OR_SUBMERGED" -> player.isSwimming() || player.isSubmergedInWater();
-         default -> player.isTouchingWater() || player.isSubmergedInWater();
-      };
-   }
+    @Override
+    public String hudStatusChip(ServerPlayerEntity player) {
+        ItemStack trident = SoulboundItemSystem.find(player, PowerId.POSEIDON, TRIDENT_TAG);
+        String mode = !trident.isEmpty() && ItemMarkerUtil.hasFlag(trident, KEY_RIPTIDE) ? "Riptide" : "Loyalty";
+        return (meetsWaterCondition(player) ? "In Water" : "On Land") + " • " + mode;
+    }
 
-   public static boolean shouldPreventHungerDepletion(ServerPlayerEntity player) {
-      if (player != null && player.getEntityWorld().getServer() != null) {
-         YPConfig config = YPConfig.getInstance();
-         if (config.poseidon_water_hunger_protection_enabled && isWaterConditionMet(player, config)) {
-            PowerManager manager = PowerManager.get(player.getEntityWorld().getServer());
-            return manager.getPowerType(player.getUuid()) == PowerType.POSEIDON && manager.isPowerEnabled(player, PowerType.POSEIDON);
-         } else {
-            return false;
-         }
-      } else {
-         return false;
-      }
-   }
+    @Override
+    public boolean supportsSlot(ServerPlayerEntity player, AbilitySlot slot) {
+        return slot == AbilitySlot.PRIMARY || slot == AbilitySlot.SECONDARY;
+    }
 
-   private static RegistryEntry<StatusEffect> waterEffectType(PoseidonPower.WaterEffect effect) {
-      return switch (effect) {
-         case WATER_BREATHING -> StatusEffects.WATER_BREATHING;
-         case DOLPHINS_GRACE -> StatusEffects.DOLPHINS_GRACE;
-         case REGENERATION -> StatusEffects.REGENERATION;
-         case HASTE -> StatusEffects.HASTE;
-         case RESISTANCE -> StatusEffects.RESISTANCE;
-         case STRENGTH -> StatusEffects.STRENGTH;
-      };
-   }
+    @Override
+    public double energyCost(ServerPlayerEntity player, AbilitySlot slot) {
+        return slot == AbilitySlot.PRIMARY ? 0.0 : super.energyCost(player, slot);
+    }
 
-   private static RegistryEntry<StatusEffect> landEffectType(PoseidonPower.LandEffect effect) {
-      return StatusEffects.WEAKNESS;
-   }
+    @Override
+    public boolean canActivate(ServerPlayerEntity player, AbilitySlot slot) {
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server == null) return false;
+        CooldownSystem cds = CooldownSystem.get(server);
+        if (slot == AbilitySlot.PRIMARY) {
+            return cds.checkReady(player, CD_SWAP, "Trident Swap");
+        }
+        if (slot == AbilitySlot.SECONDARY) {
+            if (!cds.checkReady(player, CD_TSUNAMI, "Tsunami")) return false;
+            if (!hasNearbyWater(player)) {
+                player.sendMessage(Text.literal("Tsunami requires water nearby!").formatted(Formatting.RED), true);
+                return false;
+            }
+            return true;
+        }
+        return false;
+    }
 
-   private void applyWaterEffect(ServerPlayerEntity player, PoseidonPower.WaterEffect key, RegistryEntry<StatusEffect> type, int amplifier) {
-      this.applyLeasedEffect(player, this.waterEffectLeases, key, type, amplifier, 40);
-   }
+    @Override
+    public void activate(ServerPlayerEntity player, AbilitySlot slot) {
+        if (slot == AbilitySlot.PRIMARY) {
+            toggleTridentMode(player);
+        } else if (slot == AbilitySlot.SECONDARY) {
+            launchTsunami(player);
+        }
+    }
 
-   private <K> void applyLeasedEffect(
-      ServerPlayerEntity player, Map<UUID, Map<K, PoseidonPower.EffectLease>> store, K key, RegistryEntry<StatusEffect> type, int amplifier, int duration
-   ) {
-      UUID id = player.getUuid();
-      Map<K, PoseidonPower.EffectLease> leases = store.computeIfAbsent(id, ignored -> new HashMap<>());
-      StatusEffectInstance current = player.getStatusEffect(type);
-      PoseidonPower.EffectLease lease = leases.get(key);
-      if (lease == null) {
-         if (current != null && (current.getAmplifier() > amplifier || current.getAmplifier() == amplifier && current.getDuration() > duration + 2)) {
+    private void toggleTridentMode(ServerPlayerEntity player) {
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server == null) return;
+        ItemStack trident = ensureTrident(player);
+        boolean riptide = !ItemMarkerUtil.hasFlag(trident, KEY_RIPTIDE);
+        ItemMarkerUtil.setFlag(trident, KEY_RIPTIDE, riptide);
+        applyTridentEnchants(player, trident, riptide);
+        CooldownSystem.get(server).set(player.getUuid(), CD_SWAP, YPConfig.get().powers.poseidon.tridentSwapCooldownTicks);
+        if (player.getEntityWorld() instanceof ServerWorld world) {
+            VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.ITEM_TRIDENT_RETURN, SoundCategory.PLAYERS, 0.9f, riptide ? 1.3f : 0.9f);
+        }
+        player.sendMessage(Text.literal("Trident Mode: " + (riptide ? "Riptide III" : "Loyalty III + Channeling"))
+                .formatted(Formatting.AQUA), true);
+    }
+
+    private void launchTsunami(ServerPlayerEntity player) {
+        if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+        PowerConfigs.Poseidon cfg = YPConfig.get().powers.poseidon;
+        activeWaves.add(new ActiveTsunami(
+                player.getUuid(), world, player.getEntityPos(),
+                cfg.tsunamiWaveRadius, cfg.tsunamiWaveDurationTicks, cfg.tsunamiDamage, cfg.tsunamiStunTicks
+        ));
+        CooldownSystem.get(world.getServer()).set(player.getUuid(), CD_TSUNAMI, cfg.tsunamiCooldownTicks);
+        player.addStatusEffect(new StatusEffectInstance(StatusEffects.REGENERATION, cfg.tsunamiBuffTicks, cfg.tsunamiBuffRegenerationAmplifier, false, true));
+        player.addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, cfg.tsunamiBuffTicks, 1, false, true));
+        VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.ENTITY_ELDER_GUARDIAN_CURSE, SoundCategory.PLAYERS, 0.9f, 1.2f);
+        player.sendMessage(Text.literal("TSUNAMI UNLEASHED!").formatted(Formatting.AQUA, Formatting.BOLD), true);
+    }
+
+    @Override
+    public void onServerTick(MinecraftServer server) {
+        if (activeWaves.isEmpty()) return;
+        if (com.yppowers.system.GraceSystem.isActive(server)) {
+            activeWaves.clear();
             return;
-         }
+        }
+        Iterator<ActiveTsunami> it = activeWaves.iterator();
+        while (it.hasNext()) {
+            ActiveTsunami wave = it.next();
+            wave.tick++;
+            double progress = (double) wave.tick / Math.max(1, wave.maxTicks);
+            double radius = Math.max(1.5, wave.maxRadius * progress);
+            ServerPlayerEntity owner = server.getPlayerManager().getPlayer(wave.ownerId);
 
-         lease = new PoseidonPower.EffectLease(current, amplifier);
-         leases.put(key, lease);
-      }
+            VfxSystem.ring(wave.world, ParticleTypes.SPLASH, wave.origin.add(0, 0.6, 0), radius, 36, 0.15);
+            VfxSystem.ring(wave.world, ParticleTypes.BUBBLE_POP, wave.origin.add(0, 1.5, 0), radius, 24, 0.05);
 
-      if (current == null || current.getAmplifier() <= amplifier && (current.getAmplifier() != amplifier || current.getDuration() <= duration + 2)) {
-         if (current == null || current.getAmplifier() != amplifier || current.getDuration() <= duration / 2) {
-            player.addStatusEffect(new StatusEffectInstance(type, duration, amplifier, false, false, true));
-         }
-      }
-   }
-
-   private void advanceEffectLeases(UUID id) {
-      Map<PoseidonPower.WaterEffect, PoseidonPower.EffectLease> water = this.waterEffectLeases.get(id);
-      if (water != null) {
-         water.values().forEach(lease -> lease.elapsedTicks++);
-      }
-
-      Map<PoseidonPower.LandEffect, PoseidonPower.EffectLease> land = this.landEffectLeases.get(id);
-      if (land != null) {
-         land.values().forEach(lease -> lease.elapsedTicks++);
-      }
-   }
-
-   private void cleanupWaterEffects(ServerPlayerEntity player, Set<PoseidonPower.WaterEffect> effects) {
-      Map<PoseidonPower.WaterEffect, PoseidonPower.EffectLease> leases = this.waterEffectLeases.get(player.getUuid());
-      if (leases != null) {
-         for (PoseidonPower.WaterEffect effect : effects) {
-            PoseidonPower.EffectLease lease = leases.remove(effect);
-            if (lease != null) {
-               restoreEffectLease(player, waterEffectType(effect), lease);
+            if (owner != null && owner.isAlive()) {
+                Box box = Box.of(wave.origin, radius * 2.0, 6.0, radius * 2.0);
+                for (LivingEntity target : wave.world.getEntitiesByClass(LivingEntity.class, box,
+                        e -> !wave.hitEntities.contains(e.getUuid()) && CombatUtil.canHarm(owner, e))) {
+                    double dist = target.getEntityPos().distanceTo(wave.origin);
+                    if (Math.abs(dist - radius) <= 2.5) {
+                        wave.hitEntities.add(target.getUuid());
+                        target.damage(wave.world, wave.world.getDamageSources().indirectMagic(owner, owner), (float) wave.damage);
+                        Vec3d push = target.getEntityPos().subtract(wave.origin).normalize();
+                        target.setVelocity(push.x * 1.4, 0.55, push.z * 1.4);
+                        ((EntityVelocityAccessor) target).invokeYppowersScheduleVelocityUpdate();
+                        if (wave.stunTicks > 0) {
+                            FreezeSystem.freeze(target, FreezeSystem.Source.POSEIDON_TSUNAMI, wave.stunTicks);
+                        }
+                    }
+                }
             }
-         }
+            if (wave.tick >= wave.maxTicks) it.remove();
+        }
+    }
 
-         if (leases.isEmpty()) {
-            this.waterEffectLeases.remove(player.getUuid());
-         }
-      }
-   }
+    @Override
+    public void onServerStopped(MinecraftServer server) {
+        activeWaves.clear();
+    }
 
-   private void cleanupLandWeakness(ServerPlayerEntity player) {
-      Map<PoseidonPower.LandEffect, PoseidonPower.EffectLease> leases = this.landEffectLeases.get(player.getUuid());
-      if (leases != null) {
-         PoseidonPower.EffectLease lease = leases.remove(PoseidonPower.LandEffect.WEAKNESS);
-         if (lease != null) {
-            restoreEffectLease(player, landEffectType(PoseidonPower.LandEffect.WEAKNESS), lease);
-         }
+    @Override
+    public void onPlayerTick(ServerPlayerEntity player) {
+        PowerConfigs.Poseidon cfg = YPConfig.get().powers.poseidon;
+        boolean inWater = meetsWaterCondition(player);
+        EntityAttributeInstance speed = player.getAttributeInstance(EntityAttributes.MOVEMENT_SPEED);
 
-         if (leases.isEmpty()) {
-            this.landEffectLeases.remove(player.getUuid());
-         }
-      }
-   }
-
-   private void cleanupAllManagedEffects(ServerPlayerEntity player) {
-      this.cleanupWaterEffects(player, EnumSet.allOf(PoseidonPower.WaterEffect.class));
-      this.cleanupLandWeakness(player);
-   }
-
-   private static void restoreEffectLease(ServerPlayerEntity player, RegistryEntry<StatusEffect> type, PoseidonPower.EffectLease lease) {
-      StatusEffectInstance current = player.getStatusEffect(type);
-      boolean stillOurs = current == null || current.getAmplifier() == lease.appliedAmplifier && current.getDuration() <= 42;
-      if (stillOurs) {
-         if (current != null) {
-            player.removeStatusEffect(type);
-         }
-
-         if (lease.previous != null) {
-            int duration = lease.previous.getDuration();
-            if (duration >= 0) {
-               duration -= lease.elapsedTicks;
+        if (inWater) {
+            if (speed != null && speed.getModifier(MOD_LAND_SLOW) != null) speed.removeModifier(MOD_LAND_SLOW);
+            refreshEffect(player, StatusEffects.WATER_BREATHING, 0);
+            refreshEffect(player, StatusEffects.DOLPHINS_GRACE, 0);
+            refreshEffect(player, StatusEffects.REGENERATION, cfg.waterRegenerationAmplifier);
+            if (cfg.waterBuffsEnabled) {
+                refreshEffect(player, StatusEffects.HASTE, cfg.waterHasteAmplifier);
+                refreshEffect(player, StatusEffects.RESISTANCE, cfg.waterResistanceAmplifier);
+                refreshEffect(player, StatusEffects.STRENGTH, cfg.waterStrengthAmplifier);
             }
-
-            if (duration != 0 && duration >= -1) {
-               player.addStatusEffect(
-                  new StatusEffectInstance(
-                     lease.previous.getEffectType(),
-                     duration,
-                     lease.previous.getAmplifier(),
-                     lease.previous.isAmbient(),
-                     lease.previous.shouldShowParticles(),
-                     lease.previous.shouldShowIcon()
-                  )
-               );
+        } else {
+            if (speed != null && speed.getModifier(MOD_LAND_SLOW) == null) {
+                speed.addTemporaryModifier(new EntityAttributeModifier(
+                        MOD_LAND_SLOW, -0.10, EntityAttributeModifier.Operation.ADD_MULTIPLIED_BASE));
             }
-         }
-      }
-   }
+            refreshEffect(player, StatusEffects.WEAKNESS, 0);
+        }
+    }
 
-   private void tickCooldown(Map<UUID, Integer> map, UUID id) {
-      int remaining = map.getOrDefault(id, 0);
-      if (remaining <= 1) {
-         map.remove(id);
-      } else {
-         map.put(id, remaining - 1);
-      }
-   }
+    @Override
+    public boolean shouldPreventHungerDepletion(ServerPlayerEntity player) {
+        return YPConfig.get().powers.poseidon.waterHungerProtectionEnabled && meetsWaterCondition(player);
+    }
 
-   @Override
-   public void onSecondaryActivate(ServerPlayerEntity player) {
-      UUID id = player.getUuid();
-      YPConfig config = YPConfig.getInstance();
-      if (this.tsunamiCooldowns.getOrDefault(id, 0) > 0) {
-         player.sendMessage(Text.literal("Tsunami recharging: " + this.tsunamiCooldowns.get(id) / 20 + "s").formatted(Formatting.AQUA), true);
-      } else {
-         ServerWorld water = player.getEntityWorld();
-         if (water instanceof ServerWorld) {
-            BlockPos waterx = this.findNearestWater(water, player.getBlockPos(), Math.min(100.0, config.poseidon_tsunami_search_radius));
-            if (waterx == null) {
-               player.sendMessage(Text.literal("No body of water found within 100 blocks.").formatted(Formatting.YELLOW), true);
+    @Override
+    public float modifyOutgoingDamage(ServerPlayerEntity attacker, Entity target, DamageSource source, float amount) {
+        return meetsWaterCondition(attacker) ? amount * 1.15f : amount;
+    }
+
+    @Override
+    public void onAssign(ServerPlayerEntity player) {
+        ensureTrident(player);
+    }
+
+    @Override
+    public void onJoin(ServerPlayerEntity player) {
+        ensureTrident(player);
+    }
+
+    @Override
+    public void onRespawn(ServerPlayerEntity newPlayer, ServerPlayerEntity oldPlayer) {
+        ensureTrident(newPlayer);
+    }
+
+    @Override
+    public void onRemove(ServerPlayerEntity player) {
+        EntityAttributeInstance speed = player.getAttributeInstance(EntityAttributes.MOVEMENT_SPEED);
+        if (speed != null && speed.getModifier(MOD_LAND_SLOW) != null) speed.removeModifier(MOD_LAND_SLOW);
+    }
+
+    @Override
+    public boolean shouldPreventDrop(ServerPlayerEntity player, ItemStack stack) {
+        return SoulboundItemSystem.isSoulbound(stack, PowerId.POSEIDON, TRIDENT_TAG);
+    }
+
+    private boolean meetsWaterCondition(ServerPlayerEntity player) {
+        String mode = YPConfig.get().powers.poseidon.waterCondition;
+        return switch (mode) {
+            case "SUBMERGED" -> player.isSubmergedInWater();
+            case "SWIMMING_OR_SUBMERGED" -> player.isSubmergedInWater() || (player.isSwimming() && player.isTouchingWater());
+            default -> player.isTouchingWaterOrRain();
+        };
+    }
+
+    private boolean hasNearbyWater(ServerPlayerEntity player) {
+        if (player.isTouchingWater()) return true;
+        if (!(player.getEntityWorld() instanceof ServerWorld world)) return false;
+        int r = (int) Math.min(32, Math.ceil(YPConfig.get().powers.poseidon.tsunamiSearchRadius));
+        BlockPos center = player.getBlockPos();
+        int step = r > 16 ? 2 : 1;
+        for (int dx = -r; dx <= r; dx += step) {
+            for (int dz = -r; dz <= r; dz += step) {
+                for (int dy = -6; dy <= 6; dy += 2) {
+                    if (world.getBlockState(center.add(dx, dy, dz)).isOf(Blocks.WATER)) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void refreshEffect(ServerPlayerEntity player, net.minecraft.registry.entry.RegistryEntry<net.minecraft.entity.effect.StatusEffect> effect, int amp) {
+        StatusEffectInstance cur = player.getStatusEffect(effect);
+        if (cur == null || (cur.getAmplifier() == amp && cur.getDuration() <= 15)) {
+            player.addStatusEffect(new StatusEffectInstance(effect, 45, amp, false, false));
+        }
+    }
+
+    private static ItemStack ensureTrident(ServerPlayerEntity player) {
+        ItemStack stack = SoulboundItemSystem.ensureEquippedOrPresent(player, PowerId.POSEIDON, TRIDENT_TAG, () -> {
+            ItemStack trident = new ItemStack(Items.TRIDENT);
+            trident.set(DataComponentTypes.CUSTOM_NAME, Text.literal("Trident of Poseidon").formatted(Formatting.AQUA, Formatting.BOLD));
+            trident.set(DataComponentTypes.UNBREAKABLE, Unit.INSTANCE);
+            ItemMarkerUtil.setFlag(trident, KEY_RIPTIDE, true);
+            applyTridentEnchants(player, trident, true);
+            return trident;
+        });
+        applyTridentEnchants(player, stack, ItemMarkerUtil.hasFlag(stack, KEY_RIPTIDE));
+        player.currentScreenHandler.sendContentUpdates();
+        return stack;
+    }
+
+    private static void applyTridentEnchants(ServerPlayerEntity player, ItemStack trident, boolean riptide) {
+        trident.set(DataComponentTypes.UNBREAKABLE, Unit.INSTANCE);
+        var reg = player.getRegistryManager().getOrThrow(RegistryKeys.ENCHANTMENT);
+        trident.set(DataComponentTypes.ENCHANTMENTS, ItemEnchantmentsComponent.DEFAULT);
+        EnchantmentHelper.apply(trident, builder -> {
+            if (riptide) {
+                builder.add(reg.getOrThrow(Enchantments.RIPTIDE), 3);
             } else {
-               Vec3d center = Vec3d.ofCenter(waterx);
-               double radius = Math.max(1.0, config.poseidon_tsunami_wave_radius);
-               int duration = Math.max(10, config.poseidon_tsunami_wave_duration_ticks);
-               this.activeTsunamiWaves.put(id, new PoseidonPower.TsunamiWaveState(player, water, center, radius, duration));
-               this.tsunamiCooldowns.put(id, Math.max(0, config.poseidon_tsunami_cooldown_ticks));
-               EpicVfx.cue(
-                  water, player.getId(), "poseidon", "water_wave", center.x, center.y, center.z, center.subtract(player.getEntityPos()), 6.0F, 36, 0.2F
-               );
-               player.addStatusEffect(
-                  new StatusEffectInstance(
-                     StatusEffects.REGENERATION,
-                     Math.max(1, config.poseidon_tsunami_buff_ticks),
-                     Math.max(0, config.poseidon_tsunami_buff_regeneration_amplifier),
-                     false,
-                     true,
-                     true
-                  )
-               );
-               player.addStatusEffect(
-                  new StatusEffectInstance(StatusEffects.DOLPHINS_GRACE, Math.max(1, config.poseidon_tsunami_buff_ticks), 2, false, true, true)
-               );
-               player.addStatusEffect(new StatusEffectInstance(StatusEffects.STRENGTH, Math.max(1, config.poseidon_tsunami_buff_ticks), 1, false, true, true));
-               water.playSound(null, waterx, SoundEvents.ENTITY_PLAYER_SPLASH_HIGH_SPEED, SoundCategory.WEATHER, 4.0F, 0.55F);
-               player.sendMessage(
-                  Text.literal("POSEIDON, LORD OF THE SEVEN SEAS — THE TIDAL WRATH IS UNLEASHED!").formatted(Formatting.AQUA, Formatting.BOLD), true
-               );
+                builder.add(reg.getOrThrow(Enchantments.LOYALTY), 3);
+                builder.add(reg.getOrThrow(Enchantments.CHANNELING), 1);
             }
-         }
-      }
-   }
-
-   private void tickTsunamiWave(ServerPlayerEntity tickingPlayer) {
-      UUID ownerId = tickingPlayer.getUuid();
-      PoseidonPower.TsunamiWaveState state = this.activeTsunamiWaves.get(ownerId);
-      if (state != null) {
-         if (state.world.getServer() != null && !GraceManager.isActive(state.world.getServer()) && state.age < state.durationTicks) {
-            state.age++;
-            double previousRadius = state.maxRadius * Math.max(0, state.age - 1) / state.durationTicks;
-            double currentRadius = state.maxRadius * state.age / state.durationTicks;
-            this.applyTsunamiWaveHits(state, previousRadius, currentRadius);
-            if (state.age % 3 == 1 || state.age == state.durationTicks) {
-               this.renderTsunamiWaveFrame(state, currentRadius);
-            }
-
-            if (state.age >= state.durationTicks) {
-               state.world
-                  .playSound(
-                     null,
-                     BlockPos.ofFloored(state.center.x, state.center.y, state.center.z),
-                     SoundEvents.ENTITY_PLAYER_SPLASH_HIGH_SPEED,
-                     SoundCategory.WEATHER,
-                     3.0F,
-                     0.7F
-                  );
-               this.activeTsunamiWaves.remove(ownerId);
-            }
-         } else {
-            this.activeTsunamiWaves.remove(ownerId);
-            state.world
-               .playSound(
-                  null,
-                  BlockPos.ofFloored(state.center.x, state.center.y, state.center.z),
-                  SoundEvents.ENTITY_PLAYER_SPLASH_HIGH_SPEED,
-                  SoundCategory.WEATHER,
-                  2.5F,
-                  0.85F
-               );
-         }
-      }
-   }
-
-   private void applyTsunamiWaveHits(PoseidonPower.TsunamiWaveState state, double previousRadius, double currentRadius) {
-      double queryRadius = Math.max(1.0, currentRadius + 2.0);
-      Box area = new Box(
-         state.center.x - queryRadius,
-         state.center.y - 3.0,
-         state.center.z - queryRadius,
-         state.center.x + queryRadius,
-         state.center.y + 8.0,
-         state.center.z + queryRadius
-      );
-      YPConfig config = YPConfig.getInstance();
-
-      for (LivingEntity target : state.world
-         .getEntitiesByClass(LivingEntity.class, area, entity -> PowerCombatUtil.canHarm(state.caster, entity))) {
-         UUID targetId = target.getUuid();
-         if (!state.hitTargets.contains(targetId)) {
-            Vec3d offset = target.getEntityPos().subtract(state.center);
-            double distance = offset.horizontalLength();
-            if (!(distance > state.maxRadius) && !(distance + 1.35 < previousRadius) && !(distance > currentRadius + 1.35)) {
-               state.hitTargets.add(targetId);
-               if (config.poseidon_tsunami_damage > 0.0) {
-                  target.damage(state.world, state.world.getDamageSources().playerAttack(state.caster), (float)config.poseidon_tsunami_damage);
-               }
-
-               int stunTicks = Math.max(0, config.poseidon_tsunami_stun_ticks);
-               target.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, stunTicks, 10, false, true, true));
-               target.addStatusEffect(new StatusEffectInstance(StatusEffects.JUMP_BOOST, stunTicks, 128, false, true, true));
-               Vec3d horizontal = new Vec3d(offset.x, 0.0, offset.z);
-               Vec3d push = horizontal.horizontalLengthSquared() < 1.0E-5 ? new Vec3d(0.0, 0.0, 1.0) : horizontal.normalize();
-               target.setVelocity(push.multiply(1.8).add(0.0, 0.8, 0.0));
-               ((EntityVelocityAccessor)target).invokeYppowersScheduleVelocityUpdate();
-            }
-         }
-      }
-   }
-
-   private void renderTsunamiWaveFrame(PoseidonPower.TsunamiWaveState state, double radius) {
-      int points = Math.max(18, Math.min(48, (int)Math.ceil((Math.PI * 2) * Math.max(1.0, radius) / 2.2)));
-      double crestHeight = 3.4;
-
-      for (int i = 0; i < points; i++) {
-         double angle = (Math.PI * 2) * i / points;
-         double x = state.center.x + Math.cos(angle) * radius;
-         double z = state.center.z + Math.sin(angle) * radius;
-         double crestY = state.center.y + crestHeight + Math.sin(angle * 3.0 + state.age * 0.42) * 0.55;
-         state.world.spawnParticles(ParticleTypes.SPLASH, true, true, x, state.center.y + 1.0, z, 4, 0.3, 1.7, 0.3, 0.16);
-         if (i % 3 == 0) {
-            state.world.spawnParticles(ParticleTypes.FALLING_WATER, true, true, x, crestY, z, 2, 0.25, 0.65, 0.25, 0.06);
-         }
-
-         if (i % 6 == 0) {
-            state.world.spawnParticles(ParticleTypes.BUBBLE, true, true, x, state.center.y + 0.25, z, 2, 0.4, 0.3, 0.4, 0.12);
-            state.world.spawnParticles(ParticleTypes.CLOUD, true, true, x, crestY + 0.2, z, 1, 0.25, 0.4, 0.25, 0.03);
-         }
-      }
-
-      if (state.age <= 1) {
-         EpicVfx.shockwave(state.world, state.center.x, state.center.y, state.center.z, 8.0);
-         EpicVfx.ring(state.world, ParticleTypes.SPLASH, state.center.x, state.center.y + 0.3, state.center.z, 0.5, 0.25, 32, 0.05);
-         EpicVfx.column(state.world, ParticleTypes.SPLASH, state.center.x, state.center.y, state.center.z, 7.0, 16);
-      }
-
-      if (state.age <= 6) {
-         for (int y = 1; y <= 5; y++) {
-            state.world.spawnParticles(ParticleTypes.SPLASH, true, true, state.center.x, state.center.y + y, state.center.z, 7, 0.35, 0.3, 0.35, 0.12);
-            state.world.spawnParticles(ParticleTypes.SPLASH, true, true, state.center.x - 1.35, state.center.y + y, state.center.z, 4, 0.25, 0.3, 0.25, 0.1);
-            state.world.spawnParticles(ParticleTypes.SPLASH, true, true, state.center.x + 1.35, state.center.y + y, state.center.z, 4, 0.25, 0.3, 0.25, 0.1);
-         }
-      }
-   }
-
-   private BlockPos findNearestWater(ServerWorld world, BlockPos origin, double maxDistance) {
-      int max = (int)Math.ceil(maxDistance);
-      BlockPos best = null;
-      double bestDistance = maxDistance * maxDistance;
-
-      for (int radius = 0; radius <= max; radius += 4) {
-         int samples = Math.max(16, (int)(radius * 1.5));
-
-         for (int i = 0; i < samples; i++) {
-            double angle = (Math.PI * 2) * i / samples;
-            int x = origin.getX() + (int)Math.round(Math.cos(angle) * radius);
-            int z = origin.getZ() + (int)Math.round(Math.sin(angle) * radius);
-
-            for (int dy = -8; dy <= 8; dy++) {
-               BlockPos pos = new BlockPos(x, origin.getY() + dy, z);
-               if (world.isChunkLoaded(ChunkPos.toLong(pos)) && world.getBlockState(pos).getFluidState().isIn(FluidTags.WATER)) {
-                  double distance = pos.getSquaredDistance(origin);
-                  if (distance < bestDistance) {
-                     bestDistance = distance;
-                     best = pos.toImmutable();
-                  }
-               }
-            }
-         }
-
-         if (best != null && radius * radius > bestDistance) {
-            break;
-         }
-      }
-
-      return best;
-   }
-
-   @Override
-   public float modifyOutgoingDamage(ServerPlayerEntity player, Entity target, DamageSource source, float amount) {
-      boolean meleeOrTrident = source.isOf(DamageTypes.PLAYER_ATTACK) || source.isOf(DamageTypes.TRIDENT);
-      return meleeOrTrident && isWaterConditionMet(player) ? amount * 1.2F : amount;
-   }
-
-   private void applyLandPenalty(ServerPlayerEntity player) {
-      EntityAttributeInstance speed = player.getAttributeInstance(EntityAttributes.MOVEMENT_SPEED);
-      if (speed != null && speed.getModifier(LAND_SPEED_ID) == null) {
-         speed.addPersistentModifier(new EntityAttributeModifier(LAND_SPEED_ID, -0.1, Operation.ADD_MULTIPLIED_TOTAL));
-      }
-   }
-
-   private void removeLandPenalty(ServerPlayerEntity player) {
-      EntityAttributeInstance speed = player.getAttributeInstance(EntityAttributes.MOVEMENT_SPEED);
-      if (speed != null) {
-         speed.removeModifier(LAND_SPEED_ID);
-      }
-   }
-
-   @Override
-   public void onRemove(ServerPlayerEntity player) {
-      this.cleanupAllManagedEffects(player);
-      this.activeTsunamiWaves.remove(player.getUuid());
-      this.swapCooldowns.remove(player.getUuid());
-      this.tsunamiCooldowns.remove(player.getUuid());
-      this.removeLandPenalty(player);
-      this.cleanupHighSpeedMode(player);
-   }
-
-   @Override
-   public void onPlayerDeath(ServerPlayerEntity player) {
-      this.cleanupAllManagedEffects(player);
-      this.removeLandPenalty(player);
-      this.cleanupHighSpeedMode(player);
-      this.activeTsunamiWaves.remove(player.getUuid());
-   }
-
-   @Override
-   public void onPlayerDisconnect(ServerPlayerEntity player) {
-      this.cleanupAllManagedEffects(player);
-      this.removeLandPenalty(player);
-      this.cleanupHighSpeedMode(player);
-      this.activeTsunamiWaves.remove(player.getUuid());
-   }
-
-   @Override
-   public void onPlayerRespawn(ServerPlayerEntity player, ServerPlayerEntity oldPlayer) {
-      this.cleanupAllManagedEffects(player);
-      this.removeLandPenalty(player);
-      this.cleanupHighSpeedMode(player);
-      this.ensureTrident(player);
-   }
-
-   @Override
-   public void onPrimaryActivate(ServerPlayerEntity player) {
-      this.handleTridentSwap(player);
-   }
-
-   @Override
-   public void onTertiaryActivate(ServerPlayerEntity player) {
-      UUID id = player.getUuid();
-      if (this.highSpeedModeEnabled.remove(id)) {
-         this.removeHighSpeedModifier(player);
-         ServerWorld var5 = player.getEntityWorld();
-         if (var5 instanceof ServerWorld) {
-            EpicVfx.implosion(var5, ParticleTypes.SPLASH, player.getX(), player.getY() + 0.6, player.getZ(), 1.4, 16, 0.14);
-            EpicVfx.cue(var5, player.getId(), "poseidon", "aura", player.getX(), player.getY() + 0.6, player.getZ(), Vec3d.ZERO, 0.8F, 16, 0.0F);
-         }
-
-         player.sendMessage(Text.literal("Poseidon High-Speed Swim disabled."), true);
-      } else {
-         this.highSpeedModeEnabled.add(id);
-         ServerWorld var4 = player.getEntityWorld();
-         if (var4 instanceof ServerWorld) {
-            EpicVfx.activation(var4, player.getX(), player.getY(), player.getZ(), 0.8);
-            EpicVfx.ring(var4, ParticleTypes.SPLASH, player.getX(), player.getY() + 0.2, player.getZ(), 0.35, 0.14, 20, 0.06);
-            EpicVfx.cue(var4, player.getId(), "poseidon", "overdrive", player.getX(), player.getY(), player.getZ(), Vec3d.ZERO, 0.9F, 24, 0.0F);
-         }
-
-         player.sendMessage(Text.literal("Poseidon High-Speed Swim enabled. Dive in and start swimming to surge forward!").formatted(Formatting.AQUA), true);
-         this.tickHighSpeedMode(player);
-      }
-   }
-
-   private void tickHighSpeedMode(ServerPlayerEntity player) {
-      UUID id = player.getUuid();
-      boolean shouldApply = this.highSpeedModeEnabled.contains(id) && (player.isSwimming() || player.isSubmergedInWater());
-      EntityAttributeInstance movement = player.getAttributeInstance(EntityAttributes.MOVEMENT_SPEED);
-      if (movement != null) {
-         if (shouldApply && this.highSpeedModifierApplied.add(id)) {
-            double multiplier = Math.max(0.0, YPConfig.getInstance().poseidon_high_speed_swim_multiplier);
-            movement.addTemporaryModifier(new EntityAttributeModifier(HIGH_SPEED_SWIM_ID, multiplier, Operation.ADD_MULTIPLIED_TOTAL));
-            player.getEntityWorld().playSound(null, player.getBlockPos(), SoundEvents.ITEM_TRIDENT_RIPTIDE_3.value(), SoundCategory.PLAYERS, 0.8F, 1.3F);
-            ServerWorld var8 = player.getEntityWorld();
-            if (var8 instanceof ServerWorld) {
-               EpicVfx.ring(var8, ParticleTypes.SPLASH, player.getX(), player.getY() + 0.2, player.getZ(), 0.35, 0.12, 20, 0.08);
-            }
-         } else if (!shouldApply) {
-            this.removeHighSpeedModifier(player);
-         }
-      }
-   }
-
-   private void removeHighSpeedModifier(ServerPlayerEntity player) {
-      EntityAttributeInstance movement = player.getAttributeInstance(EntityAttributes.MOVEMENT_SPEED);
-      if (movement != null) {
-         movement.removeModifier(HIGH_SPEED_SWIM_ID);
-      }
-
-      this.highSpeedModifierApplied.remove(player.getUuid());
-   }
-
-   private void cleanupHighSpeedMode(ServerPlayerEntity player) {
-      this.highSpeedModeEnabled.remove(player.getUuid());
-      this.removeHighSpeedModifier(player);
-   }
-
-   @Override
-   public void onAlternateActivate(ServerPlayerEntity player) {
-      this.handleTridentSwap(player);
-   }
-
-   private void handleTridentSwap(ServerPlayerEntity player) {
-      UUID uuid = player.getUuid();
-      if (this.swapCooldowns.getOrDefault(uuid, 0) <= 0) {
-         ItemStack trident = player.getMainHandStack();
-         if (trident.isOf(Items.TRIDENT) && YPItemData.hasFlag(trident, "YPPoseidonTrident")) {
-            boolean currentlyRiptide = this.hasRiptide(player, trident);
-            boolean newRiptideMode = !currentlyRiptide;
-            this.applyMaxedTridentEnchantments(player, trident, newRiptideMode);
-            if (newRiptideMode) {
-               player.sendMessage(
-                  Text.literal("Poseidon Trident: Riptide III | Impaling V | Unbreaking III | Mending I | Vanishing I").formatted(Formatting.AQUA), true
-               );
-            } else {
-               player.sendMessage(
-                  Text.literal("Poseidon Trident: Loyalty III + Channeling I | Impaling V | Unbreaking III | Mending I | Vanishing I")
-                     .formatted(Formatting.GOLD),
-                  true
-               );
-            }
-
-            this.swapCooldowns.put(uuid, Math.max(0, YPConfig.getInstance().poseidon_trident_swap_cooldown_ticks));
-            ServerWorld var7 = player.getEntityWorld();
-            if (var7 instanceof ServerWorld) {
-               EpicVfx.ring(
-                  var7,
-                  newRiptideMode ? ParticleTypes.SPLASH : ParticleTypes.ELECTRIC_SPARK,
-                  player.getX(),
-                  player.getY() + 1.0,
-                  player.getZ(),
-                  0.25,
-                  0.08,
-                  16,
-                  0.02
-               );
-            }
-
-            var7 = player.getEntityWorld();
-            if (var7 instanceof ServerWorld) {
-               EpicVfx.cue(var7, player.getId(), "poseidon", "swap", player.getX(), player.getY() + 1.0, player.getZ(), Vec3d.ZERO, 0.8F, 18, 0.0F);
-            }
-
-            player.getEntityWorld().playSound(null, player.getBlockPos(), SoundEvents.ITEM_TRIDENT_RETURN, SoundCategory.PLAYERS, 1.0F, 1.0F);
-         }
-      }
-   }
-
-   @Override
-   public void onAssign(ServerPlayerEntity player) {
-      this.ensureTrident(player);
-   }
-
-   @Override
-   public void onPlayerJoin(ServerPlayerEntity player) {
-      this.ensureTrident(player);
-   }
-
-   private boolean hasRiptide(ServerPlayerEntity player, ItemStack trident) {
-      return EnchantmentHelper.getLevel(player.getRegistryManager().getOrThrow(RegistryKeys.ENCHANTMENT).getOrThrow(Enchantments.RIPTIDE), trident) > 0;
-   }
-
-   private void applyMaxedTridentEnchantments(ServerPlayerEntity player, ItemStack trident, boolean riptideMode) {
-      Registry<Enchantment> enchantmentRegistry = player.getRegistryManager().getOrThrow(RegistryKeys.ENCHANTMENT);
-      trident.set(DataComponentTypes.ENCHANTMENTS, ItemEnchantmentsComponent.DEFAULT);
-      EnchantmentHelper.apply(trident, builder -> {
-         builder.add(enchantmentRegistry.getOrThrow(Enchantments.IMPALING), 5);
-         builder.add(enchantmentRegistry.getOrThrow(Enchantments.UNBREAKING), 3);
-         builder.add(enchantmentRegistry.getOrThrow(Enchantments.MENDING), 1);
-         builder.add(enchantmentRegistry.getOrThrow(Enchantments.VANISHING_CURSE), 1);
-         if (riptideMode) {
-            builder.add(enchantmentRegistry.getOrThrow(Enchantments.RIPTIDE), 3);
-         } else {
-            builder.add(enchantmentRegistry.getOrThrow(Enchantments.LOYALTY), 3);
-            builder.add(enchantmentRegistry.getOrThrow(Enchantments.CHANNELING), 1);
-         }
-      });
-   }
-
-   private boolean ensureTrident(ServerPlayerEntity player) {
-      boolean hasTrident = false;
-
-      for (int i = 0; i < player.getInventory().size(); i++) {
-         ItemStack stack = player.getInventory().getStack(i);
-         if (stack.isOf(Items.TRIDENT) && YPItemData.hasFlag(stack, "YPPoseidonTrident")) {
-            hasTrident = true;
-            this.applyMaxedTridentEnchantments(player, stack, this.hasRiptide(player, stack));
-            this.tridentMakeUnbreakable(stack);
-         }
-      }
-
-      if (!hasTrident) {
-         ItemStack trident = new ItemStack(Items.TRIDENT);
-         this.applyMaxedTridentEnchantments(player, trident, true);
-         YPItemData.setFlag(trident, "YPPoseidonTrident", true);
-         this.tridentMakeUnbreakable(trident);
-         player.giveOrDropStack(trident);
-         return true;
-      } else {
-         return false;
-      }
-   }
-
-   @Override
-   public List<String> ensureSpecialGear(ServerPlayerEntity player) {
-      return this.ensureTrident(player) ? List.of("Poseidon Trident") : List.of();
-   }
-
-   @Override
-   public void clearCooldowns(UUID playerId) {
-      this.swapCooldowns.remove(playerId);
-      this.tsunamiCooldowns.remove(playerId);
-   }
-
-   private void tridentMakeUnbreakable(ItemStack trident) {
-      trident.set(DataComponentTypes.UNBREAKABLE, Unit.INSTANCE);
-   }
-
-   @Override
-   public boolean shouldPreventDrop(ServerPlayerEntity player, ItemStack stack) {
-      return stack.isOf(Items.TRIDENT) && YPItemData.hasFlag(stack, "YPPoseidonTrident");
-   }
-
-   private static final class EffectLease {
-      final StatusEffectInstance previous;
-      final int appliedAmplifier;
-      int elapsedTicks;
-
-      EffectLease(StatusEffectInstance previous, int appliedAmplifier) {
-         this.previous = previous == null ? null : new StatusEffectInstance(previous);
-         this.appliedAmplifier = appliedAmplifier;
-      }
-   }
-
-   private static enum LandEffect {
-      WEAKNESS;
-   }
-
-   private static final class TsunamiWaveState {
-      private final ServerPlayerEntity caster;
-      private final ServerWorld world;
-      private final Vec3d center;
-      private final double maxRadius;
-      private final int durationTicks;
-      private final Set<UUID> hitTargets = new HashSet<>();
-      private int age;
-
-      private TsunamiWaveState(ServerPlayerEntity caster, ServerWorld world, Vec3d center, double maxRadius, int durationTicks) {
-         this.caster = caster;
-         this.world = world;
-         this.center = center;
-         this.maxRadius = maxRadius;
-         this.durationTicks = durationTicks;
-      }
-   }
-
-   @Override
-   public String hudStatusChip(ServerPlayerEntity player) {
-      return this.highSpeedModeEnabled.contains(player.getUuid()) ? "TURBO SWIM" : "";
-   }
-
-   @Override
-   public List<HudPill> hudPills(ServerPlayerEntity player, double energy) {
-      YPConfig cfg = YPConfig.getInstance();
-      UUID id = player.getUuid();
-      return List.of(
-         HudPill.ability(AbilityKey.PRIMARY, "Trident", this.swapCooldowns.getOrDefault(id, 0), cfg.poseidon_trident_swap_cooldown_ticks, true),
-         HudPill.ability(AbilityKey.SECONDARY, "Tsunami", this.tsunamiCooldowns.getOrDefault(id, 0), cfg.poseidon_tsunami_cooldown_ticks, energy >= cfg.energy_cost_secondary),
-         HudPill.toggle(AbilityKey.TERTIARY, "Swim", this.highSpeedModeEnabled.contains(id))
-      );
-   }
-
-   private static enum WaterEffect {
-      WATER_BREATHING,
-      DOLPHINS_GRACE,
-      REGENERATION,
-      HASTE,
-      RESISTANCE,
-      STRENGTH;
-   }
+            builder.add(reg.getOrThrow(Enchantments.IMPALING), 5);
+        });
+    }
 }

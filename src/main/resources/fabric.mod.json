@@ -3,7 +3,7 @@
   "id": "yppowers",
   "version": "${version}",
   "name": "YP Powers",
-  "description": "17 fantasy powers with server-authoritative abilities and bundled client-rendered VFX, ritual-unlocked Awakenings, private Time Warper Domain, summons, Energy, and alliances.",
+  "description": "17 unique combat powers with Rituals & Awakenings, World Artifacts, Energy, Time & Pocket Domains, Portable Chunks, alliances, combat timer, HUD, and full JSON configuration.",
   "authors": [
     "YP"
   ],

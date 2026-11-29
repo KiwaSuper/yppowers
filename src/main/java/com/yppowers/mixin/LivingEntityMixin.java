@@ -1,24 +1,23 @@
 package com.yppowers.mixin;
 
-import com.yppowers.alliance.AllianceManager;
+import com.yppowers.artifact.GauntletSystem;
+import com.yppowers.artifact.GrimoireSystem;
+import com.yppowers.core.PlayerDataStore;
+import com.yppowers.core.Power;
+import com.yppowers.system.AllianceSystem;
 import com.yppowers.system.CombatTagSystem;
-import com.yppowers.command.GraceManager;
-import com.yppowers.energy.EnergyManager;
-import com.yppowers.power.Power;
-import com.yppowers.power.PowerManager;
-import com.yppowers.power.PowerType;
-import com.yppowers.progression.RitualManager;
-import com.yppowers.power.bootssky.BootsOfTheSkyPower;
-import com.yppowers.power.iceemperor.IceEmperorPower;
-import com.yppowers.power.illusionist.IllusionistPower;
-import com.yppowers.power.timewarper.TimeWarperPower;
+import com.yppowers.system.CombatUtil;
+import com.yppowers.system.FreezeSystem;
+import com.yppowers.system.GraceSystem;
+import com.yppowers.system.SummonSystem;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LightningEntity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.damage.DamageTypes;
-import net.minecraft.entity.projectile.ProjectileEntity;
+import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.registry.tag.DamageTypeTags;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import org.spongepowered.asm.mixin.Mixin;
@@ -29,224 +28,180 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin({LivingEntity.class})
+import java.util.ArrayDeque;
+import java.util.Deque;
+
+@Mixin(LivingEntity.class)
 public abstract class LivingEntityMixin {
-   @Unique
-   private DamageSource yppowers$currentDamageSource;
+    @Unique
+    private static final ThreadLocal<Deque<DamageSource>> YPPOWERS_SOURCE_STACK =
+            ThreadLocal.withInitial(ArrayDeque::new);
 
-   @Inject(
-      method = {"damage"},
-      at = {@At("HEAD")},
-      cancellable = true
-   )
-   private void yppowers$captureDamageSourceAndApplyCombatRules(ServerWorld world, DamageSource source, float amount, CallbackInfoReturnable<Boolean> cir) {
-      this.yppowers$currentDamageSource = source;
-      LivingEntity target = (LivingEntity)(Object)this;
-      if (TimeWarperPower.isEntityFrozen(target)) {
-         target.timeUntilRegen = 0;
-         target.hurtTime = 0;
-         target.maxHurtTime = 0;
-      }
+    @Unique
+    private Power yppowers$getActivePower() {
+        if (((Object) this) instanceof ServerPlayerEntity player && player.getEntityWorld().getServer() != null) {
+            if (GrimoireSystem.isSkillsetActive(player)) return null;
+            return PlayerDataStore.get(player.getEntityWorld().getServer()).getPower(player);
+        }
+        return null;
+    }
 
-      if (target instanceof ServerPlayerEntity targetPlayer && GraceManager.isActive(targetPlayer.getEntityWorld().getServer())) {
-         ServerPlayerEntity attacker = GraceManager.findPlayerAttacker(source);
-         if (attacker != null && attacker != targetPlayer) {
-            GraceManager.notifyPvpBlocked(attacker);
-            this.yppowers$currentDamageSource = null;
-            cir.setReturnValue(false);
-         } else if (GraceManager.isPlayerOwnedSummon(source)) {
-            this.yppowers$currentDamageSource = null;
-            cir.setReturnValue(false);
-         }
-      }
+    @Inject(method = "damage", at = @At("HEAD"), cancellable = true)
+    private void yppowers$preDamage(ServerWorld world, DamageSource source, float amount, CallbackInfoReturnable<Boolean> cir) {
+        LivingEntity target = (LivingEntity) (Object) this;
+        MinecraftServer server = world.getServer();
 
-      if (!cir.isCancelled() && world.getServer() != null) {
-         Entity attacker = source.getAttacker();
-         if (attacker instanceof ProjectileEntity projectile && projectile.getOwner() != null) {
-            attacker = projectile.getOwner();
-         }
+        if (FreezeSystem.shouldResetHurtInvulnerability(target)) {
+            target.timeUntilRegen = 0;
+            target.hurtTime = 0;
+            target.maxHurtTime = 0;
+        }
 
-         if (attacker instanceof ServerPlayerEntity player) {
-            RitualManager.onDamage(player, target);
-         }
-      }
-   }
-
-   @Inject(
-      method = {"damage"},
-      at = {@At("RETURN")}
-   )
-   private void yppowers$clearDamageSource(ServerWorld world, DamageSource source, float amount, CallbackInfoReturnable<Boolean> cir) {
-      if (cir.getReturnValueZ() && (Object)this instanceof ServerPlayerEntity player && player.getEntityWorld().getServer() != null) {
-         IllusionistPower.onOwnerDamaged(player);
-         ServerPlayerEntity attacker = CombatTagSystem.resolvePlayerAttacker(world.getServer(), source);
-         if (attacker != null && attacker != player) {
-            CombatTagSystem.tagPvp(attacker, player);
-         }
-      }
-
-      this.yppowers$currentDamageSource = null;
-   }
-
-   @Unique
-   private Power yppowers$getPower() {
-      if ((Object)this instanceof ServerPlayerEntity player && player.getEntityWorld().getServer() != null) {
-         PowerManager manager = PowerManager.get(player.getEntityWorld().getServer());
-         PowerType type = manager.getPowerType(player.getUuid());
-         return type == null ? null : manager.getPowerInstance(type);
-      } else {
-         return null;
-      }
-   }
-
-   @ModifyVariable(
-      method = {"damage"},
-      at = @At("HEAD"),
-      argsOnly = true
-   )
-   private float yppowers$modifyDamage(float amount) {
-      LivingEntity target = (LivingEntity)(Object)this;
-      if (target.getEntityWorld().isClient()) {
-         return amount;
-      } else {
-         DamageSource source = this.yppowers$currentDamageSource;
-         if (source == null) {
-            return amount;
-         } else if (target instanceof ServerPlayerEntity elytraPlayer
-            && source.isOf(DamageTypes.FLY_INTO_WALL)
-            && BootsOfTheSkyPower.isElytraCrashProtected(elytraPlayer)) {
-            return 0.0F;
-         } else if (target instanceof ServerPlayerEntity playerTarget
-            && playerTarget.getEntityWorld().getServer() != null
-            && PowerManager.get(playerTarget.getEntityWorld().getServer()).getPowerType(playerTarget.getUuid()) == PowerType.THOR
-            && (
-               source.isOf(DamageTypes.LIGHTNING_BOLT)
-                  || source.isIn(DamageTypeTags.IS_LIGHTNING)
-                  || source.getAttacker() instanceof LightningEntity
-                  || source.getSource() instanceof LightningEntity
-            )) {
-            return 0.0F;
-         } else if (target.getEntityWorld().getServer() != null && GraceManager.isActive(target.getEntityWorld().getServer())) {
-            return Math.max(0.0F, amount);
-         } else {
-            Entity attackerEntity = source.getAttacker();
-            if (target instanceof ServerPlayerEntity targetPlayer && IceEmperorPower.shouldGuardIgnore(attackerEntity, targetPlayer)) {
-               return 0.0F;
-            } else if (target instanceof ServerPlayerEntity targetPlayer
-               && attackerEntity != null
-               && !attackerEntity.getCommandTags().contains("yppowers_ice_guard_rogue")
-               && GraceManager.findSummonOwnerId(attackerEntity) != null
-               && AllianceManager.get(targetPlayer.getEntityWorld().getServer()).areAllied(GraceManager.findSummonOwnerId(attackerEntity), targetPlayer.getUuid())) {
-               return 0.0F;
-            } else if (target instanceof ServerPlayerEntity targetPlayer
-               && attackerEntity instanceof ServerPlayerEntity attackerPlayer
-               && AllianceManager.get(targetPlayer.getEntityWorld().getServer()).isAlly(attackerPlayer, targetPlayer)) {
-               return 0.0F;
-            } else {
-               if (attackerEntity instanceof ServerPlayerEntity attacker && attacker.getEntityWorld().getServer() != null) {
-                  PowerManager manager = PowerManager.get(attacker.getEntityWorld().getServer());
-                  PowerType type = manager.getPowerType(attacker.getUuid());
-                  Power power = type == null ? null : manager.getPowerInstance(type);
-                  if (power != null) {
-                     amount = power.modifyOutgoingDamage(attacker, target, source, amount);
-                  }
-               }
-
-               Power power = this.yppowers$getPower();
-               if (power != null && target instanceof ServerPlayerEntity player) {
-                  if (power.isFireImmune(player) && source.isIn(DamageTypeTags.IS_FIRE)) {
-                     return 0.0F;
-                  }
-
-                  if (power.getType() == PowerType.GOAT
-                     && player.getEntityWorld().getServer() != null
-                     && EnergyManager.get(player.getEntityWorld().getServer()).isOverdriveActive(player.getUuid())) {
-                     return Math.max(0.0F, amount);
-                  }
-
-                  amount = power.modifyIncomingDamage(player, source, amount);
-               }
-
-               return Math.max(0.0F, amount);
+        // Defensive elemental immunities cancel completely (no hurt flash, knockback, or aggro)
+        if (target instanceof ServerPlayerEntity targetPlayer && server != null) {
+            Power defenderPower = yppowers$getActivePower();
+            if (defenderPower != null) {
+                boolean isLightning = source.isOf(DamageTypes.LIGHTNING_BOLT)
+                        || source.isIn(DamageTypeTags.IS_LIGHTNING)
+                        || source.getAttacker() instanceof LightningEntity
+                        || source.getSource() instanceof LightningEntity;
+                if (isLightning && defenderPower.isLightningImmune(targetPlayer)) {
+                    cir.setReturnValue(false);
+                    return;
+                }
+                if (!GraceSystem.isActive(server) && defenderPower.isFireImmune(targetPlayer)
+                        && source.isIn(DamageTypeTags.IS_FIRE)) {
+                    cir.setReturnValue(false);
+                    return;
+                }
             }
-         }
-      }
-   }
+        }
 
-   @Inject(
-      method = {"modifyAppliedDamage"},
-      at = {@At("RETURN")},
-      cancellable = true
-   )
-   private void yppowers$deferGoatDamageAfterMitigation(DamageSource source, float amount, CallbackInfoReturnable<Float> cir) {
-      if ((Object)this instanceof ServerPlayerEntity player
-         && player.getEntityWorld().getServer() != null
-         && !GraceManager.isActive(player.getEntityWorld().getServer())) {
-         PowerManager manager = PowerManager.get(player.getEntityWorld().getServer());
-         if (manager.getPowerType(player.getUuid()) == PowerType.GOAT) {
-            EnergyManager energy = EnergyManager.get(player.getEntityWorld().getServer());
-            if (energy.isOverdriveActive(player.getUuid())) {
-               if (!source.isOf(DamageTypes.OUT_OF_WORLD) && !source.isOf(DamageTypes.GENERIC_KILL)) {
-                  float mitigated = Math.max(0.0F, (Float)cir.getReturnValue());
-                  float absorption = Math.max(0.0F, player.getAbsorptionAmount());
-                  float absorbed = Math.min(absorption, mitigated);
-                  if (absorbed > 0.0F) {
-                     player.setAbsorptionAmount(absorption - absorbed);
-                  }
+        ServerPlayerEntity resolvedAttacker = server == null ? null : CombatTagSystem.resolvePlayerAttacker(server, source);
 
-                  float healthDamageDebt = mitigated - absorbed;
-                  double deferred = healthDamageDebt > 0.0F ? energy.addGoatDamageDebt(player, healthDamageDebt) : 0.0;
-                  cir.setReturnValue((float)Math.max(0.0, healthDamageDebt - deferred));
-               }
+        // Grace period protection for PvP and summoned mobs
+        if (target instanceof ServerPlayerEntity targetPlayer && server != null && GraceSystem.isActive(server)) {
+            if (resolvedAttacker != null && resolvedAttacker != targetPlayer) {
+                GraceSystem.notifyPvpBlocked(resolvedAttacker);
+                cir.setReturnValue(false);
+                return;
             }
-         }
-      }
-   }
+            if (source.getAttacker() instanceof MobEntity mob && SummonSystem.getOwnerUuid(mob) != null) {
+                cir.setReturnValue(false);
+                return;
+            }
+        }
 
-   @ModifyVariable(
-      method = {"handleFallDamage"},
-      at = @At("HEAD"),
-      argsOnly = true,
-      ordinal = 0
-   )
-   private float yppowers$modifyFallMultiplier(float damageMultiplier) {
-      Power power = this.yppowers$getPower();
-      return power != null && (Object)this instanceof ServerPlayerEntity player && !GraceManager.isActive(player.getEntityWorld().getServer())
-         ? power.modifyFallDamageMultiplier(player, damageMultiplier)
-         : damageMultiplier;
-   }
+        // Ally PvP & friendly-minion cancellation (covers melee, projectiles, abilities, lightning channelers)
+        if (server != null && !GraceSystem.isActive(server)) {
+            if (target instanceof ServerPlayerEntity targetPlayer) {
+                if (resolvedAttacker != null && resolvedAttacker != targetPlayer
+                        && AllianceSystem.get(server).isAlly(resolvedAttacker, targetPlayer)) {
+                    cir.setReturnValue(false);
+                    return;
+                }
+                if (source.getAttacker() != null && CombatUtil.isFriendlyMinion(targetPlayer, source.getAttacker())) {
+                    cir.setReturnValue(false);
+                    return;
+                }
+            } else if (resolvedAttacker != null && CombatUtil.isFriendlyMinion(resolvedAttacker, target)) {
+                cir.setReturnValue(false);
+                return;
+            }
+        }
 
-   @Inject(
-      method = {"handleFallDamage"},
-      at = {@At("HEAD")},
-      cancellable = true
-   )
-   private void yppowers$handleFallDamage(double fallDistance, float damageMultiplier, DamageSource damageSource, CallbackInfoReturnable<Boolean> cir) {
-      Power power = this.yppowers$getPower();
-      if (power != null
-         && (Object)this instanceof ServerPlayerEntity player
-         && !GraceManager.isActive(player.getEntityWorld().getServer())
-         && power.onFallDamage(player, (float)fallDistance, damageMultiplier)) {
-         cir.setReturnValue(false);
-      }
-   }
+        YPPOWERS_SOURCE_STACK.get().push(source);
+    }
 
-   @Inject(
-      method = {"jump"},
-      at = {@At("TAIL")}
-   )
-   private void yppowers$onJump(CallbackInfo ci) {
-      Power power = this.yppowers$getPower();
-      if (power != null && (Object)this instanceof ServerPlayerEntity player && !GraceManager.isActive(player.getEntityWorld().getServer())) {
-         power.onJump(player);
-      }
-   }
+    @Inject(method = "damage", at = @At("RETURN"))
+    private void yppowers$postDamage(ServerWorld world, DamageSource source, float amount, CallbackInfoReturnable<Boolean> cir) {
+        Deque<DamageSource> stack = YPPOWERS_SOURCE_STACK.get();
+        if (!stack.isEmpty()) stack.pop();
+        if (Boolean.TRUE.equals(cir.getReturnValue()) && ((Object) this) instanceof ServerPlayerEntity victim) {
+            ServerPlayerEntity attacker = CombatTagSystem.resolvePlayerAttacker(world.getServer(), source);
+            if (attacker != null && attacker != victim) {
+                CombatTagSystem.tagPvp(attacker, victim);
+            }
+        }
+    }
 
-   @Inject(
-      method = {"onDeath"},
-      at = {@At("TAIL")}
-   )
-   private void yppowers$iceGuardDeath(DamageSource source, CallbackInfo ci) {
-      IceEmperorPower.onIceGuardDeath((LivingEntity)(Object)this);
-   }
+    @ModifyVariable(method = "damage", at = @At("HEAD"), argsOnly = true)
+    private float yppowers$modifyDamage(float amount) {
+        LivingEntity target = (LivingEntity) (Object) this;
+        if (target.getEntityWorld().isClient()) return amount;
+        Deque<DamageSource> stack = YPPOWERS_SOURCE_STACK.get();
+        DamageSource source = stack.peek();
+        if (source == null) return amount;
+
+        MinecraftServer server = target.getEntityWorld().getServer();
+        if (server == null || GraceSystem.isActive(server)) {
+            return Math.max(0.0f, amount);
+        }
+
+        Entity attackerEntity = source.getAttacker();
+        if (attackerEntity instanceof ServerPlayerEntity attacker) {
+            amount = GauntletSystem.modifyOutgoingDamage(attacker, amount);
+            if (!GrimoireSystem.isSkillsetActive(attacker)) {
+                Power attackerPower = PlayerDataStore.get(server).getPower(attacker);
+                if (attackerPower != null) {
+                    amount = attackerPower.modifyOutgoingDamage(attacker, target, source, amount);
+                }
+            }
+        }
+
+        if (target instanceof ServerPlayerEntity player && player.isAlive()) {
+            Power defenderPower = yppowers$getActivePower();
+            if (defenderPower != null) {
+                amount = defenderPower.modifyIncomingDamage(player, source, amount);
+            }
+        }
+
+        return Math.max(0.0f, amount);
+    }
+
+    @Inject(method = "modifyAppliedDamage(Lnet/minecraft/entity/damage/DamageSource;F)F",
+            at = @At("RETURN"), cancellable = true)
+    private void yppowers$modifyPostMitigation(DamageSource source, float amount, CallbackInfoReturnable<Float> cir) {
+        if (!(((Object) this) instanceof ServerPlayerEntity player)) return;
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server == null || GraceSystem.isActive(server)) return;
+        Power power = yppowers$getActivePower();
+        if (power == null) return;
+        float current = Math.max(0.0f, cir.getReturnValue());
+        float modified = Math.max(0.0f, power.modifyPostMitigationDamage(player, source, current));
+        if (Float.compare(modified, current) != 0) {
+            cir.setReturnValue(modified);
+        }
+    }
+
+    @ModifyVariable(method = "handleFallDamage", at = @At("HEAD"), argsOnly = true, ordinal = 0)
+    private float yppowers$modifyFallMultiplier(float damageMultiplier) {
+        if (((Object) this) instanceof ServerPlayerEntity player
+                && !GraceSystem.isActive(player.getEntityWorld().getServer())) {
+            Power power = yppowers$getActivePower();
+            if (power != null) return power.modifyFallDamageMultiplier(player, damageMultiplier);
+        }
+        return damageMultiplier;
+    }
+
+    @Inject(method = "handleFallDamage", at = @At("HEAD"), cancellable = true)
+    private void yppowers$handleFallDamage(double fallDistance, float damageMultiplier, DamageSource damageSource,
+                                           CallbackInfoReturnable<Boolean> cir) {
+        if (((Object) this) instanceof ServerPlayerEntity player
+                && !GraceSystem.isActive(player.getEntityWorld().getServer())) {
+            Power power = yppowers$getActivePower();
+            if (power != null && power.cancelFallDamage(player, (float) fallDistance, damageMultiplier)) {
+                cir.setReturnValue(false);
+            }
+        }
+    }
+
+    @Inject(method = "jump", at = @At("TAIL"))
+    private void yppowers$onJump(CallbackInfo ci) {
+        if (((Object) this) instanceof ServerPlayerEntity player
+                && !GraceSystem.isActive(player.getEntityWorld().getServer())) {
+            Power power = yppowers$getActivePower();
+            if (power != null) power.onJump(player);
+        }
+    }
 }

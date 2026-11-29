@@ -1,549 +1,334 @@
 package com.yppowers.power.divinity;
-import com.yppowers.core.AbilityKey;
-import com.yppowers.core.HudPill;
-import com.yppowers.system.TargetingUtil;
-import com.yppowers.system.EpicVfx;
 
-import com.yppowers.alliance.AllianceManager;
-import com.yppowers.command.GraceManager;
+import com.yppowers.config.PowerConfigs;
 import com.yppowers.config.YPConfig;
-import com.yppowers.item.YPItemData;
+import com.yppowers.core.AbilitySlot;
+import com.yppowers.core.AbilitySpec;
+import com.yppowers.core.Power;
+import com.yppowers.core.PowerId;
 import com.yppowers.mixin.EntityVelocityAccessor;
-import com.yppowers.power.Power;
-import com.yppowers.power.PowerManager;
-import com.yppowers.power.PowerType;
-import com.yppowers.progression.RitualManager;
-import com.yppowers.system.PowerCombatUtil;
-import net.minecraft.entity.ItemEntity;
-import net.minecraft.server.MinecraftServer;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import com.yppowers.progression.AwakeningSystem;
+import com.yppowers.progression.RitualSystem;
+import com.yppowers.system.AllianceSystem;
+import com.yppowers.system.CombatUtil;
+import com.yppowers.system.CooldownSystem;
+import com.yppowers.system.SoulboundItemSystem;
+import com.yppowers.system.VfxSystem;
+import net.minecraft.component.DataComponentTypes;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.damage.DamageSource;
-import net.minecraft.entity.damage.DamageTypes;
 import net.minecraft.entity.mob.WardenEntity;
 import net.minecraft.entity.projectile.ProjectileEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.particle.ParticleTypes;
-import net.minecraft.registry.tag.DamageTypeTags;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
+import net.minecraft.util.Unit;
+import net.minecraft.util.hit.EntityHitResult;
+import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 
-public class DivinityShieldPower extends Power {
-   private static final Set<UUID> ACTIVE_SHIELD_HOLDERS = ConcurrentHashMap.newKeySet();
-   private final Map<UUID, Integer> activeShields = new HashMap<>();
-   private final Map<UUID, Integer> cooldowns = new HashMap<>();
-   private final Map<UUID, Integer> reflectCooldowns = new HashMap<>();
-   private final Map<UUID, Integer> healingTicks = new HashMap<>();
-   private final Map<UUID, Integer> animationTicks = new HashMap<>();
-   private final Map<UUID, Double> storedDamage = new HashMap<>();
-   private final Map<UUID, Set<UUID>> chargedProjectiles = new HashMap<>();
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
-   public boolean isActive(UUID uuid) {
-      return this.activeShields.containsKey(uuid);
-   }
+/** Divinity Shield: Protective dome repelling hostile entities & projectiles, healing allies, and reflecting damage. */
+public final class DivinityShieldPower extends Power {
+    private static final String CD_DOME = "divinity_dome";
+    private static final String SHIELD_TAG = "divinity_shield";
 
-   public static boolean isShieldActive(ServerPlayerEntity player) {
-      return player.getEntityWorld().getServer() == null
-         ? false
-         : PowerManager.get(player.getEntityWorld().getServer()).getPowerInstance(PowerType.DIVINITY) instanceof DivinityShieldPower shield
-            && shield.isActive(player.getUuid());
-   }
+    private static final ThreadLocal<Boolean> REFLECTING = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
-   private static int shieldRadius() {
-      return Math.max(1, YPConfig.getInstance().divinity_shield_radius);
-   }
+    private final Map<UUID, Integer> activeDomeTicks = new HashMap<>();
+    private final Map<UUID, Integer> animClock = new HashMap<>();
+    private final Map<UUID, Double> storedReflectDamage = new HashMap<>();
 
-   private static Vec3d domeCenter(ServerPlayerEntity holder) {
-      return new Vec3d(holder.getX(), holder.getY() + holder.getHeight() * 0.5, holder.getZ());
-   }
+    @Override
+    public PowerId id() {
+        return PowerId.DIVINITY;
+    }
 
-   private static boolean isInsideDome(ServerPlayerEntity holder, Vec3d position, double padding) {
-      double radius = shieldRadius() + Math.max(0.0, padding);
-      return position.squaredDistanceTo(domeCenter(holder)) <= radius * radius;
-   }
+    @Override
+    public boolean hasPassiveAwakening() {
+        return true;
+    }
 
-   public static boolean blocksEntityMovement(Entity entity, Vec3d displacement) {
-      if (!(!ACTIVE_SHIELD_HOLDERS.isEmpty() && entity != null && displacement != null && entity.getEntityWorld() instanceof ServerWorld world)) {
-         return false;
-      } else if (world.getServer() == null || GraceManager.isActive(world.getServer())) {
-         return false;
-      } else if (entity instanceof ServerPlayerEntity sp && sp.isSpectator()) {
-         return false;
-      } else {
-         PowerManager manager = PowerManager.get(world.getServer());
-         if (!(manager.getPowerInstance(PowerType.DIVINITY) instanceof DivinityShieldPower shield)) {
-            return false;
-         } else {
-            AllianceManager alliances = AllianceManager.get(world.getServer());
-            Vec3d from = entity.getEntityPos();
-            Vec3d to = from.add(displacement);
+    @Override
+    public List<AbilitySpec> hudAbilities(ServerPlayerEntity player) {
+        return List.of(AbilitySpec.active(AbilitySlot.PRIMARY, "Barrier Dome", CD_DOME));
+    }
 
-            for (ServerPlayerEntity holder : world.getServer().getPlayerManager().getPlayerList()) {
-               if (shield.activeShields.containsKey(holder.getUuid())
-                  && holder.getEntityWorld() == world
-                  && entity != holder
-                  && !(entity instanceof ServerPlayerEntity target && alliances.isAlly(holder, target))
-                  && !PowerCombatUtil.isFriendlyMinion(holder, entity)
-                  && !(
-                     entity instanceof ProjectileEntity projectile
-                        && projectile.getOwner() instanceof ServerPlayerEntity owner
-                        && alliances.isAlly(holder, owner)
-                  )) {
-                  double padding = Math.max(0.0, entity.getWidth() * 0.5);
-                  boolean wasOutside = !isInsideDome(holder, from, padding);
-                  boolean wouldBeInside = isInsideDome(holder, to, padding);
-                  if (wasOutside && wouldBeInside && to.squaredDistanceTo(domeCenter(holder)) < from.squaredDistanceTo(domeCenter(holder))) {
-                     if (entity instanceof WardenEntity warden) {
-                        RitualManager.recordDivinityWardenBlocked(holder, warden);
-                     }
+    @Override
+    public String hudStatusChip(ServerPlayerEntity player) {
+        Integer ticks = activeDomeTicks.get(player.getUuid());
+        if (ticks != null && ticks > 0) return "Dome " + CooldownSystem.formatSeconds(ticks);
+        int pct = (int) Math.round(YPConfig.get().powers.divinity.damageReflectRatio * 100.0);
+        return "Reflect " + pct + "%";
+    }
 
-                     return true;
-                  }
-               }
+    @Override
+    public boolean supportsSlot(ServerPlayerEntity player, AbilitySlot slot) {
+        return slot == AbilitySlot.PRIMARY;
+    }
+
+    @Override
+    public boolean canActivate(ServerPlayerEntity player, AbilitySlot slot) {
+        if (activeDomeTicks.containsKey(player.getUuid())) return true; // allow manual cancel
+        MinecraftServer server = player.getEntityWorld().getServer();
+        return server != null && CooldownSystem.get(server).checkReady(player, CD_DOME, "Divinity Shield");
+    }
+
+    @Override
+    public double energyCost(ServerPlayerEntity player, AbilitySlot slot) {
+        return activeDomeTicks.containsKey(player.getUuid()) ? 0.0 : super.energyCost(player, slot);
+    }
+
+    @Override
+    public void activate(ServerPlayerEntity player, AbilitySlot slot) {
+        UUID uuid = player.getUuid();
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server == null) return;
+
+        if (activeDomeTicks.remove(uuid) != null) {
+            releaseStoredBurst(player);
+            if (player.getEntityWorld() instanceof ServerWorld world) {
+                VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.BLOCK_BEACON_DEACTIVATE, SoundCategory.PLAYERS, 0.8f, 1.2f);
             }
-
-            return false;
-         }
-      }
-   }
-
-   @Override
-   public PowerType getType() {
-      return PowerType.DIVINITY;
-   }
-
-   @Override
-   public void onPrimaryActivate(ServerPlayerEntity player) {
-      UUID uuid = player.getUuid();
-      if (this.activeShields.containsKey(uuid)) {
-         ServerWorld var7 = player.getEntityWorld();
-         if (var7 instanceof ServerWorld) {
-            Vec3d center = domeCenter(player);
-            EpicVfx.implosion(var7, ParticleTypes.END_ROD, center.x, center.y, center.z, shieldRadius(), 28, 0.18);
-            EpicVfx.cue(var7, player.getId(), "divinity_shield", "phase", center.x, center.y, center.z, Vec3d.ZERO, 0.85F, 18, 0.0F);
-         }
-
-         this.deactivate(player, "Divinity Shield: OFF");
-      } else if (this.cooldowns.getOrDefault(uuid, 0) > 0) {
-         player.sendMessage(Text.literal("Divinity Shield on cooldown!").formatted(Formatting.RED), true);
-      } else {
-         this.activeShields.put(uuid, YPConfig.getInstance().divinity_forcefield_duration_ticks);
-         ACTIVE_SHIELD_HOLDERS.add(uuid);
-         this.cooldowns.put(uuid, Math.max(0, YPConfig.getInstance().divinity_forcefield_cooldown_ticks));
-         ServerWorld center = player.getEntityWorld();
-         if (center instanceof ServerWorld) {
-            Vec3d centerx = domeCenter(player);
-            EpicVfx.activation(center, centerx.x, centerx.y, centerx.z, 1.0);
-            EpicVfx.ring(center, ParticleTypes.END_ROD, centerx.x, centerx.y, centerx.z, 0.4, 0.12, 28, 0.05);
-            EpicVfx.cue(center, player.getId(), "divinity_shield", "aura", centerx.x, centerx.y, centerx.z, Vec3d.ZERO, 1.0F, 30, 0.0F);
-         }
-
-         player.sendMessage(Text.literal("Divinity Shield: ON").formatted(Formatting.GREEN), true);
-      }
-   }
-
-   @Override
-   public void onSecondaryActivate(ServerPlayerEntity player) {
-      UUID uuid = player.getUuid();
-      int cooldown = this.reflectCooldowns.getOrDefault(uuid, 0);
-      if (cooldown > 0) {
-         player.sendMessage(Text.literal("Retribution cooldown: " + (cooldown + 19) / 20 + "s").formatted(Formatting.YELLOW), true);
-      } else {
-         double stored = this.storedDamage.getOrDefault(uuid, 0.0);
-         if (stored < 0.5) {
-            player.sendMessage(Text.literal("No damage is stored in your shield yet.").formatted(Formatting.GRAY), true);
-         } else {
-            ServerWorld target = player.getEntityWorld();
-            if (target instanceof ServerWorld) {
-               if (!(TargetingUtil.pickLookTarget(player, YPConfig.getInstance().divinity_reflect_range) instanceof LivingEntity living && living != player)) {
-                  player.sendMessage(Text.literal("Aim at a living target to release Retribution.").formatted(Formatting.YELLOW), true);
-               } else if (!PowerCombatUtil.canHarm(player, living)) {
-                  player.sendMessage(Text.literal("You cannot turn Retribution on that target.").formatted(Formatting.RED), true);
-               } else {
-                  YPConfig cfg = YPConfig.getInstance();
-                  float damage = (float)Math.max(0.5, Math.min(cfg.divinity_stored_damage_cap, stored * Math.max(0.0, cfg.divinity_reflect_damage_multiplier)));
-                  if (!living.damage(target, target.getDamageSources().playerAttack(player), damage)) {
-                     player.sendMessage(Text.literal("Retribution was rejected; your stored damage is preserved.").formatted(Formatting.YELLOW), true);
-                  } else {
-                     this.storedDamage.remove(uuid);
-                     this.reflectCooldowns.put(uuid, Math.max(0, cfg.divinity_reflect_cooldown_ticks));
-                     Vec3d from = player.getEyePos();
-                     Vec3d to = living.getBoundingBox().getCenter();
-                     EpicVfx.beam(target, ParticleTypes.ELECTRIC_SPARK, from, to, 0.35);
-                     EpicVfx.beam(target, ParticleTypes.END_ROD, from, to, 0.55);
-                     EpicVfx.impact(target, to.x, to.y, to.z, 1.1);
-                     EpicVfx.cue(target, player.getId(), "divinity_shield", "lightning_hit", to.x, to.y, to.z, to.subtract(from), 1.1F, 20, 0.12F);
-                     target.spawnParticles(ParticleTypes.ELECTRIC_SPARK, true, true, to.x, to.y, to.z, 24, 0.5, 0.6, 0.5, 0.08);
-                     target.playSound(null, player.getBlockPos(), SoundEvents.ENTITY_LIGHTNING_BOLT_IMPACT, SoundCategory.PLAYERS, 1.0F, 1.15F);
-                     player.sendMessage(
-                        Text.literal(
-                              "RETRIBUTION — "
-                                 + String.format(Locale.ROOT, "%.1f", damage)
-                                 + " stored damage returned to "
-                                 + living.getName().getString()
-                                 + "."
-                           )
-                           .formatted(Formatting.GOLD, Formatting.BOLD),
-                        true
-                     );
-                  }
-               }
-            }
-         }
-      }
-   }
-
-   @Override
-   public void tick(ServerPlayerEntity player) {
-      UUID uuid = player.getUuid();
-      ServerWorld world = player.getEntityWorld();
-      int animationTick = this.animationTicks.merge(uuid, 1, Integer::sum);
-      int healingTick = this.healingTicks.merge(uuid, 1, Integer::sum);
-      int healRadius = Math.max(1, YPConfig.getInstance().divinity_heal_radius);
-      int radius = shieldRadius();
-      if (this.activeShields.containsKey(uuid)) {
-         if (healingTick >= 20) {
-            this.healingTicks.put(uuid, 0);
-            AllianceManager allianceManager = AllianceManager.get(player.getEntityWorld().getServer());
-            Box box = player.getBoundingBox().expand(healRadius);
-
-            for (ServerPlayerEntity target : world.getEntitiesByClass(ServerPlayerEntity.class, box, e -> true)) {
-               if ((target == player || allianceManager != null && allianceManager.isAlly(player, target))
-                  && player.squaredDistanceTo(target) <= healRadius * healRadius) {
-                  float amount = (float)YPConfig.getInstance().divinity_heal_amount;
-                  target.heal(amount);
-                  world.spawnParticles(ParticleTypes.HEART, true, true, target.getX(), target.getY() + 1.0, target.getZ(), 3, 0.5, 0.5, 0.5, 0.1);
-               }
-            }
-         }
-      } else {
-         this.healingTicks.put(uuid, 0);
-      }
-
-      tickDown(this.cooldowns, uuid);
-      tickDown(this.reflectCooldowns, uuid);
-      if (this.activeShields.containsKey(uuid)) {
-         if (GraceManager.isActive(world.getServer())) {
-            this.deactivate(player, "Divinity Shield: OFF (Grace Period)");
+            player.sendMessage(Text.literal("Divinity Shield: OFF").formatted(Formatting.YELLOW), true);
             return;
-         }
-         int ticksLeft = this.activeShields.get(uuid) - 1;
-         if (ticksLeft <= 0) {
-            this.deactivate(player, "Divinity Shield: OFF");
-         } else {
-            this.activeShields.put(uuid, ticksLeft);
-            double playerX = player.getX();
-            double playerY = player.getY() + player.getHeight() / 2.0;
-            double playerZ = player.getZ();
-            if (animationTick % 4 == 0) {
-               for (int i = 0; i < 20; i++) {
-                  double theta = world.random.nextDouble() * 2.0 * Math.PI;
-                  double phi = Math.acos(2.0 * world.random.nextDouble() - 1.0);
-                  double dx = radius * Math.sin(phi) * Math.cos(theta);
-                  double dy = radius * Math.cos(phi);
-                  double dz = radius * Math.sin(phi) * Math.sin(theta);
-                  world.spawnParticles(ParticleTypes.END_ROD, true, true, playerX + dx, playerY + dy, playerZ + dz, 1, 0.0, 0.0, 0.0, 0.0);
-               }
+        }
 
-               double angle = animationTick % 360 * Math.PI / 180.0;
+        PowerConfigs.Divinity cfg = YPConfig.get().powers.divinity;
+        storedReflectDamage.put(uuid, 0.0);
+        activeDomeTicks.put(uuid, cfg.forcefieldDurationTicks);
+        CooldownSystem.get(server).set(uuid, CD_DOME, cfg.forcefieldCooldownTicks);
+        if (player.getEntityWorld() instanceof ServerWorld world) {
+            VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.BLOCK_BEACON_ACTIVATE, SoundCategory.PLAYERS, 1.0f, 1.2f);
+            VfxSystem.shockwave(world, ParticleTypes.END_ROD, ParticleTypes.ELECTRIC_SPARK, player.getEntityPos().add(0, 0.3, 0), cfg.healRadius, 36);
+            VfxSystem.dome(world, "spark", player.getEntityPos(), cfg.healRadius);
+        }
+        player.sendMessage(Text.literal("Divinity Shield: ON").formatted(Formatting.GREEN), true);
+    }
 
-               for (int i = 0; i < 6; i++) {
-                  double a = angle + i * Math.PI * 2.0 / 10.0;
-                  double dx = radius * Math.cos(a);
-                  double dz = radius * Math.sin(a);
-                  world.spawnParticles(ParticleTypes.ELECTRIC_SPARK, true, true, playerX + dx, playerY, playerZ + dz, 1, 0.0, 0.0, 0.0, 0.0);
-               }
+    @Override
+    public void onAssign(ServerPlayerEntity player) {
+        ensureShield(player);
+    }
 
-               for (int i = 0; i < 8; i++) {
-                  double a = world.random.nextDouble() * 2.0 * Math.PI;
-                  double dx = radius * Math.cos(a);
-                  double dz = radius * Math.sin(a);
-                  world.spawnParticles(ParticleTypes.HAPPY_VILLAGER, true, true, playerX + dx, player.getY(), playerZ + dz, 1, 0.0, 0.0, 0.0, 0.0);
-               }
+    @Override
+    public void onJoin(ServerPlayerEntity player) {
+        ensureShield(player);
+    }
+
+    @Override
+    public void onRespawn(ServerPlayerEntity newPlayer, ServerPlayerEntity oldPlayer) {
+        ensureShield(newPlayer);
+    }
+
+    @Override
+    public void onDisconnect(ServerPlayerEntity player) {
+        activeDomeTicks.remove(player.getUuid());
+        animClock.remove(player.getUuid());
+        storedReflectDamage.remove(player.getUuid());
+    }
+
+    @Override
+    public void onDeath(ServerPlayerEntity player) {
+        activeDomeTicks.remove(player.getUuid());
+        storedReflectDamage.remove(player.getUuid());
+    }
+
+    @Override
+    public void onRemove(ServerPlayerEntity player) {
+        activeDomeTicks.remove(player.getUuid());
+        animClock.remove(player.getUuid());
+        storedReflectDamage.remove(player.getUuid());
+    }
+
+    private void releaseStoredBurst(ServerPlayerEntity player) {
+        Double stored = storedReflectDamage.remove(player.getUuid());
+        if (stored == null || stored <= 0.5 || !(player.getEntityWorld() instanceof ServerWorld world)) return;
+        float cap = world.getServer() != null && AwakeningSystem.isAwakened(world.getServer(), player.getUuid(), PowerId.DIVINITY) ? 18.0f : 14.0f;
+        float dmg = (float) Math.min(cap, stored);
+        int radius = YPConfig.get().powers.divinity.healRadius + 2;
+        Box area = player.getBoundingBox().expand(radius);
+        for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, area, e -> CombatUtil.canHarm(player, e))) {
+            if (target.getEntityPos().distanceTo(player.getEntityPos()) <= radius) {
+                target.damage(world, world.getDamageSources().indirectMagic(player, player), dmg);
             }
+        }
+        VfxSystem.shockwave(world, ParticleTypes.END_ROD, ParticleTypes.ELECTRIC_SPARK, player.getEntityPos().add(0, 0.5, 0), radius, 36);
+        player.sendMessage(Text.literal(String.format("Released %.1f stored Divinity damage!", dmg)).formatted(Formatting.GOLD), true);
+    }
 
-            AllianceManager allianceManager = AllianceManager.get(player.getEntityWorld().getServer());
-            Box hitBox = player.getBoundingBox().expand(radius);
+    @Override
+    public boolean shouldPreventShieldDisable(ServerPlayerEntity player) {
+        return true;
+    }
 
-            for (Entity entity : world.getOtherEntities(player, hitBox, e -> !(e instanceof ProjectileEntity) && !(e instanceof ItemEntity))) {
-               if (PowerCombatUtil.canHarm(player, entity)) {
-                  Vec3d center = new Vec3d(entity.getX(), entity.getY() + entity.getHeight() * 0.5, entity.getZ());
-                  double distance = center.distanceTo(domeCenter(player));
-                  if (distance <= radius) {
-                     Vec3d push = entity.getEntityPos().subtract(player.getEntityPos()).normalize().multiply(1.5);
-                     entity.addVelocity(push.x, 0.5, push.z);
-                     ((EntityVelocityAccessor)entity).invokeYppowersScheduleVelocityUpdate();
-                     world.spawnParticles(ParticleTypes.CRIT, true, true, entity.getX(), entity.getY() + 1.0, entity.getZ(), 10, 0.5, 0.5, 0.5, 0.1);
-                  } else if (distance <= radius + Math.max(0.5, entity.getWidth() * 0.5 + 0.25)) {
-                     Vec3d outward = entity.getEntityPos().subtract(player.getEntityPos()).normalize();
-                     if (entity.getVelocity().dotProduct(outward) < -0.01) {
-                        entity.setVelocity(entity.getVelocity().add(outward.multiply(1.25)));
-                        ((EntityVelocityAccessor)entity).invokeYppowersScheduleVelocityUpdate();
-                        world.spawnParticles(
-                           ParticleTypes.ELECTRIC_SPARK, true, true, entity.getX(), entity.getY() + entity.getHeight() * 0.5, entity.getZ(), 12, 0.25, 0.25, 0.25, 0.04
-                        );
-                        world.playSound(null, entity.getBlockPos(), SoundEvents.ENTITY_LIGHTNING_BOLT_IMPACT, SoundCategory.PLAYERS, 0.5F, 1.0F);
-                     }
-                  }
-               }
-            }
+    @Override
+    public boolean shouldPreventDrop(ServerPlayerEntity player, ItemStack stack) {
+        return SoulboundItemSystem.isSoulbound(stack, PowerId.DIVINITY, SHIELD_TAG);
+    }
 
-            Set<UUID> observedProjectiles = new HashSet<>();
-            Set<UUID> charged = this.chargedProjectiles.computeIfAbsent(uuid, ignored -> new HashSet<>());
-
-            for (ProjectileEntity projectile : world.getEntitiesByClass(ProjectileEntity.class, hitBox, p -> true)) {
-               UUID projectileId = projectile.getUuid();
-               observedProjectiles.add(projectileId);
-               if (projectile.getOwner() != player
-                  && !(projectile.getOwner() instanceof ServerPlayerEntity owner && allianceManager != null && allianceManager.isAlly(player, owner))) {
-                  Vec3d center = new Vec3d(projectile.getX(), projectile.getY() + projectile.getHeight() * 0.5, projectile.getZ());
-                  double projectileDistance = center.distanceTo(domeCenter(player));
-                  double projectileBoundary = radius + projectile.getWidth() * 0.5;
-                  if (projectileDistance <= radius) {
-                     Vec3d vel = projectile.getVelocity().multiply(-1.0);
-                     projectile.setVelocity(vel);
-                     ((EntityVelocityAccessor)projectile).invokeYppowersScheduleVelocityUpdate();
-                     world.spawnParticles(ParticleTypes.CRIT, true, true, projectile.getX(), projectile.getY(), projectile.getZ(), 5, 0.2, 0.2, 0.2, 0.1);
-                     if (charged.add(projectileId)) {
-                        this.bankDeflectedProjectile(player);
-                     }
-                  } else if (projectileDistance <= projectileBoundary + 0.25) {
-                     charged.remove(projectileId);
-                     Vec3d outward = projectile.getEntityPos().subtract(player.getEntityPos()).normalize();
-                     if (projectile.getVelocity().dotProduct(outward) < -0.01) {
-                        projectile.setVelocity(projectile.getVelocity().add(outward.multiply(1.25)));
-                        ((EntityVelocityAccessor)projectile).invokeYppowersScheduleVelocityUpdate();
-                        world.spawnParticles(ParticleTypes.ELECTRIC_SPARK, true, true, projectile.getX(), projectile.getY(), projectile.getZ(), 12, 0.2, 0.2, 0.2, 0.05);
-                        world.playSound(null, projectile.getBlockPos(), SoundEvents.ENTITY_LIGHTNING_BOLT_IMPACT, SoundCategory.PLAYERS, 0.5F, 1.0F);
-                        this.bankDeflectedProjectile(player);
-                     }
-                  } else {
-                     charged.remove(projectileId);
-                  }
-               } else {
-                  charged.remove(projectileId);
-               }
-            }
-
-            charged.retainAll(observedProjectiles);
-            if (animationTick % 20 == 0 && this.storedDamage.getOrDefault(uuid, 0.0) >= 0.5) {
-               player.sendMessage(
-                  Text.literal(
-                        "Shield stored: "
-                           + String.format(Locale.ROOT, "%.1f", this.storedDamage.get(uuid))
-                           + " / "
-                           + String.format(Locale.ROOT, "%.0f", YPConfig.getInstance().divinity_stored_damage_cap)
-                           + " — H to release"
-                     )
-                     .formatted(Formatting.AQUA),
-                  true
-               );
-            }
-         }
-      }
-   }
-
-   private void deactivate(ServerPlayerEntity player, String message) {
-      UUID uuid = player.getUuid();
-      this.activeShields.remove(uuid);
-      ACTIVE_SHIELD_HOLDERS.remove(uuid);
-      this.chargedProjectiles.remove(uuid);
-      player.getEntityWorld().playSound(null, player.getBlockPos(), SoundEvents.BLOCK_BEACON_DEACTIVATE, SoundCategory.PLAYERS, 0.8F, 1.2F);
-      player.sendMessage(Text.literal(message).formatted(Formatting.RED), true);
-   }
-
-   private static boolean isShieldBlocking(ServerPlayerEntity player, DamageSource source, Entity attacker) {
-      if (!player.isBlocking() || !player.getActiveItem().isOf(Items.SHIELD)) {
-         return false;
-      } else if (source.isIn(DamageTypeTags.BYPASSES_SHIELD)) {
-         return false;
-      } else {
-         Vec3d toAttacker = attacker.getEntityPos().subtract(player.getEntityPos());
-         return toAttacker.lengthSquared() < 1.0E-6 || player.getRotationVec(1.0F).dotProduct(toAttacker.normalize()) > 0.0;
-      }
-   }
-
-   private void bankDeflectedProjectile(ServerPlayerEntity player) {
-      this.bankDamage(player, YPConfig.getInstance().divinity_deflected_projectile_charge);
-   }
-
-   private void bankDamage(ServerPlayerEntity player, double amount) {
-      if (amount > 0.0 && Double.isFinite(amount)) {
-         YPConfig cfg = YPConfig.getInstance();
-         double cap = Math.max(0.0, cfg.divinity_stored_damage_cap);
-         if (!(cap <= 0.0)) {
-            double current = this.storedDamage.getOrDefault(player.getUuid(), 0.0);
-            this.storedDamage.put(player.getUuid(), Math.min(cap, current + amount));
-         }
-      }
-   }
-
-   private static void tickDown(Map<UUID, Integer> map, UUID uuid) {
-      Integer value = map.get(uuid);
-      if (value != null) {
-         if (value <= 1) {
-            map.remove(uuid);
-         } else {
-            map.put(uuid, value - 1);
-         }
-      }
-   }
-
-   @Override
-   public float modifyIncomingDamage(ServerPlayerEntity player, DamageSource source, float amount) {
-      if (amount <= 0.0) {
-         return amount;
-      } else if (!source.isOf(DamageTypes.THORNS) && !source.isOf(DamageTypes.OUT_OF_WORLD) && !source.isOf(DamageTypes.GENERIC_KILL)) {
-         Entity attacker = source.getAttacker();
-         if (attacker != null && attacker != player) {
-            if (isShieldBlocking(player, source, attacker)) {
-               this.bankDamage(player, amount * Math.max(0.0, Math.min(1.0, YPConfig.getInstance().divinity_shield_block_charge_fraction)));
-            }
-
-            if (!this.activeShields.containsKey(player.getUuid())) {
-               return amount;
-            } else {
-               float reduction = (float)Math.max(0.0, Math.min(0.9, YPConfig.getInstance().divinity_shield_damage_reduction));
-               float blocked = amount * reduction;
-               this.bankDamage(player, blocked);
-               if (PowerCombatUtil.canHarm(player, attacker) && attacker.getEntityWorld() instanceof ServerWorld attackerWorld) {
-                  attacker.damage(attackerWorld, attackerWorld.getDamageSources().thorns(player), amount * 0.3F);
-               }
-               if (blocked > 0.0F) {
-                  Vec3d center = domeCenter(player);
-                  EpicVfx.ring(player.getEntityWorld(), ParticleTypes.ELECTRIC_SPARK, center.x, center.y, center.z, 0.45, 0.08, 12, 0.12);
-               }
-
-               return amount - blocked;
-            }
-         } else {
+    @Override
+    public float modifyIncomingDamage(ServerPlayerEntity player, DamageSource source, float amount) {
+        // Prevent infinite recursion when two Divinity Shield players reflect thorns back and forth!
+        if (REFLECTING.get() || source.isOf(net.minecraft.entity.damage.DamageTypes.THORNS)) {
             return amount;
-         }
-      } else {
-         return amount;
-      }
-   }
-
-   @Override
-   public boolean shouldPreventShieldDisable(ServerPlayerEntity player) {
-      return true;
-   }
-
-   @Override
-   public boolean shouldPreventDrop(ServerPlayerEntity player, ItemStack stack) {
-      return stack.isOf(Items.SHIELD) && YPItemData.hasFlag(stack, "YPDivinityShield");
-   }
-
-   public static void shutdown(MinecraftServer server) {
-      ACTIVE_SHIELD_HOLDERS.clear();
-      if (server != null && PowerManager.get(server).getPowerInstance(PowerType.DIVINITY) instanceof DivinityShieldPower shield) {
-         shield.activeShields.clear();
-         shield.healingTicks.clear();
-         shield.animationTicks.clear();
-         shield.storedDamage.clear();
-         shield.chargedProjectiles.clear();
-      }
-   }
-
-   public static void playerDisconnected(ServerPlayerEntity player) {
-      if (player != null) {
-         ACTIVE_SHIELD_HOLDERS.remove(player.getUuid());
-         if (player.getEntityWorld().getServer() != null) {
-            if (PowerManager.get(player.getEntityWorld().getServer()).getPowerInstance(PowerType.DIVINITY) instanceof DivinityShieldPower shield) {
-               shield.activeShields.remove(player.getUuid());
-               shield.healingTicks.remove(player.getUuid());
-               shield.animationTicks.remove(player.getUuid());
-               shield.storedDamage.remove(player.getUuid());
-               shield.chargedProjectiles.remove(player.getUuid());
+        }
+        MinecraftServer server = player.getEntityWorld().getServer();
+        boolean awakened = server != null && AwakeningSystem.isAwakened(server, player.getUuid(), PowerId.DIVINITY);
+        double ratio = Math.max(YPConfig.get().powers.divinity.damageReflectRatio, awakened ? 0.40 : 0.0);
+        if (activeDomeTicks.containsKey(player.getUuid()) && amount > 0.0f) {
+            double storeCap = awakened ? 18.0 : 14.0;
+            storedReflectDamage.merge(player.getUuid(), (double) amount * 0.5, (a, b) -> Math.min(storeCap, a + b));
+        }
+        if (ratio > 0.0 && source.getAttacker() instanceof LivingEntity attacker
+                && CombatUtil.canHarm(player, attacker)
+                && player.getEntityWorld() instanceof ServerWorld world) {
+            float reflect = (float) (amount * ratio);
+            if (reflect > 0.05f) {
+                REFLECTING.set(Boolean.TRUE);
+                try {
+                    attacker.damage(world, world.getDamageSources().thorns(player), reflect);
+                } finally {
+                    REFLECTING.set(Boolean.FALSE);
+                }
             }
-         }
-      }
-   }
+        }
+        return amount;
+    }
 
-   @Override
-   public void onRemove(ServerPlayerEntity player) {
-      ACTIVE_SHIELD_HOLDERS.remove(player.getUuid());
-      this.activeShields.remove(player.getUuid());
-      this.cooldowns.remove(player.getUuid());
-      this.reflectCooldowns.remove(player.getUuid());
-      this.healingTicks.remove(player.getUuid());
-      this.animationTicks.remove(player.getUuid());
-      this.storedDamage.remove(player.getUuid());
-      this.chargedProjectiles.remove(player.getUuid());
-   }
+    @Override
+    public boolean blocksEntityMovement(Entity entity, Vec3d movement) {
+        if (activeDomeTicks.isEmpty() || entity == null || movement == null || entity.isSpectator()) return false;
+        if (!(entity.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return false;
+        if (com.yppowers.system.GraceSystem.isActive(world.getServer())) return false;
+        AllianceSystem alliances = AllianceSystem.get(world.getServer());
+        int radius = YPConfig.get().powers.divinity.healRadius;
+        Vec3d from = entity.getEntityPos();
+        Vec3d to = from.add(movement);
 
-   @Override
-   public void onPlayerDeath(ServerPlayerEntity player) {
-      ACTIVE_SHIELD_HOLDERS.remove(player.getUuid());
-      this.activeShields.remove(player.getUuid());
-      this.storedDamage.remove(player.getUuid());
-      this.chargedProjectiles.remove(player.getUuid());
-   }
+        for (ServerPlayerEntity holder : world.getServer().getPlayerManager().getPlayerList()) {
+            if (!activeDomeTicks.containsKey(holder.getUuid()) || holder.getEntityWorld() != world) continue;
+            if (entity == holder || (entity instanceof ServerPlayerEntity p && alliances.isAlly(holder, p))) continue;
+            if (CombatUtil.isFriendlyMinion(holder, entity)) continue;
+            if (entity instanceof ProjectileEntity proj && proj.getOwner() instanceof ServerPlayerEntity owner
+                    && alliances.isAlly(holder, owner)) continue;
 
-   @Override
-   public void clearCooldowns(UUID playerId) {
-      this.cooldowns.remove(playerId);
-      this.reflectCooldowns.remove(playerId);
-   }
+            double r = radius + Math.max(0.0, entity.getWidth() * 0.5);
+            double dFrom = from.distanceTo(holder.getEntityPos());
+            double dTo = to.distanceTo(holder.getEntityPos());
+            if (dFrom >= r && dTo < r && dTo < dFrom) return true;
+        }
+        return false;
+    }
 
-   @Override
-   public List<String> ensureSpecialGear(ServerPlayerEntity player) {
-      if (player.getInventory().containsAny(stack -> stack.isOf(Items.SHIELD) && YPItemData.hasFlag(stack, "YPDivinityShield"))) {
-         return List.of();
-      } else {
-         ItemStack shield = new ItemStack(Items.SHIELD);
-         YPItemData.setFlag(shield, "YPDivinityShield", true);
-         player.giveOrDropStack(shield);
-         return List.of("Divinity Shield");
-      }
-   }
+    @Override
+    public boolean onProjectileCollision(ProjectileEntity projectile, HitResult hitResult) {
+        if (activeDomeTicks.isEmpty() || hitResult.getType() != HitResult.Type.ENTITY) return false;
+        Entity target = ((EntityHitResult) hitResult).getEntity();
+        if (!(target instanceof ServerPlayerEntity holder) || !activeDomeTicks.containsKey(holder.getUuid())) return false;
+        if (projectile.getOwner() == holder) return false;
+        projectile.setVelocity(projectile.getVelocity().multiply(-1.2));
+        ((EntityVelocityAccessor) projectile).invokeYppowersScheduleVelocityUpdate();
+        return true;
+    }
 
-   @Override
-   public void onAssign(ServerPlayerEntity player) {
-      this.ensureShield(player);
-   }
+    @Override
+    public void onPlayerTick(ServerPlayerEntity player) {
+        UUID uuid = player.getUuid();
+        Integer remaining = activeDomeTicks.get(uuid);
+        if (remaining == null) return;
+        if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
 
-   @Override
-   public void onPlayerJoin(ServerPlayerEntity player) {
-      this.ensureShield(player);
-   }
+        if (com.yppowers.system.GraceSystem.isActive(world.getServer())) {
+            activeDomeTicks.remove(uuid);
+            storedReflectDamage.remove(uuid);
+            return;
+        }
+        if (remaining <= 1) {
+            activeDomeTicks.remove(uuid);
+            releaseStoredBurst(player);
+            VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.BLOCK_BEACON_DEACTIVATE, SoundCategory.PLAYERS, 0.8f, 1.0f);
+            player.sendMessage(Text.literal("Divinity Shield expired.").formatted(Formatting.GRAY), true);
+            return;
+        }
+        activeDomeTicks.put(uuid, remaining - 1);
 
-   @Override
-   public void onPlayerRespawn(ServerPlayerEntity player, ServerPlayerEntity oldPlayer) {
-      this.ensureShield(player);
-   }
+        int tick = animClock.merge(uuid, 1, Integer::sum);
+        PowerConfigs.Divinity cfg = YPConfig.get().powers.divinity;
+        int radius = cfg.healRadius + (AwakeningSystem.isAwakened(world.getServer(), uuid, PowerId.DIVINITY) ? 2 : 0);
+        AllianceSystem alliances = AllianceSystem.get(world.getServer());
+        Box area = player.getBoundingBox().expand(radius);
 
-   private void ensureShield(ServerPlayerEntity player) {
-      this.ensureSpecialGear(player);
-   }
+        // Heal allies every 20 ticks
+        if (tick % 20 == 0) {
+            for (ServerPlayerEntity ally : world.getEntitiesByClass(ServerPlayerEntity.class, area,
+                    p -> alliances.isAlly(player, p) && player.squaredDistanceTo(p) <= radius * radius)) {
+                ally.heal((float) cfg.healAmount);
+                VfxSystem.burst(world, ParticleTypes.HEART, ally.getEntityPos().add(0, 1.0, 0), 2, 0.4, 0.05);
+            }
+        }
 
-   @Override
-   public String hudStatusChip(ServerPlayerEntity player) {
-      return this.activeShields.containsKey(player.getUuid()) ? "DOME ACTIVE" : "";
-   }
+        // Push back hostile entities & deflect projectiles inside dome
+        for (Entity e : world.getOtherEntities(player, area)) {
+            if (e.isSpectator()) continue;
+            if (e instanceof ServerPlayerEntity sp && alliances.isAlly(player, sp)) continue;
+            if (CombatUtil.isFriendlyMinion(player, e)) continue;
+            double dist = e.getEntityPos().distanceTo(player.getEntityPos());
+            if (dist >= radius) continue;
 
-   @Override
-   public List<HudPill> hudPills(ServerPlayerEntity player, double energy) {
-      YPConfig cfg = YPConfig.getInstance();
-      UUID id = player.getUuid();
-      return List.of(
-         HudPill.ability(AbilityKey.PRIMARY, "Barrier", this.cooldowns.getOrDefault(id, 0), cfg.divinity_forcefield_cooldown_ticks, energy >= cfg.energy_cost_primary),
-         HudPill.ability(AbilityKey.SECONDARY, "Reflect", this.reflectCooldowns.getOrDefault(id, 0), cfg.divinity_reflect_cooldown_ticks, energy >= cfg.energy_cost_secondary)
-      );
-   }
+            if (e instanceof ProjectileEntity proj) {
+                if (proj.getOwner() instanceof ServerPlayerEntity owner && alliances.isAlly(player, owner)) continue;
+                Vec3d out = proj.getEntityPos().subtract(player.getEntityPos()).normalize().multiply(1.4);
+                proj.setVelocity(out);
+                ((EntityVelocityAccessor) proj).invokeYppowersScheduleVelocityUpdate();
+            } else if (e instanceof LivingEntity) {
+                if (e instanceof WardenEntity warden) {
+                    RitualSystem.recordDivinityWardenHold(player, warden);
+                }
+                Vec3d out = e.getEntityPos().subtract(player.getEntityPos());
+                out = out.lengthSquared() < 1.0e-4 ? new Vec3d(1, 0.2, 0) : out.normalize();
+                e.setVelocity(out.x * 0.9, Math.max(0.2, out.y * 0.4), out.z * 0.9);
+                ((EntityVelocityAccessor) e).invokeYppowersScheduleVelocityUpdate();
+            }
+        }
+
+        if (tick % 8 == 0) {
+            VfxSystem.ring(world, ParticleTypes.HAPPY_VILLAGER, player.getEntityPos().add(0, 0.2, 0), radius, 22, 0.0);
+            double equatorY = player.getY() + 1.0 + Math.sin(tick * 0.12) * (radius * 0.45);
+            double equatorR = Math.sqrt(Math.max(1.0, radius * radius - Math.pow(equatorY - player.getY(), 2)));
+            VfxSystem.ring(world, ParticleTypes.ELECTRIC_SPARK, new Vec3d(player.getX(), equatorY, player.getZ()), equatorR, 16, 0.0);
+        }
+        if (tick % 20 == 0) {
+            VfxSystem.dome(world, "spark", player.getEntityPos(), radius);
+        }
+    }
+
+    @Override
+    public void onServerStopped(MinecraftServer server) {
+        activeDomeTicks.clear();
+        animClock.clear();
+        storedReflectDamage.clear();
+    }
+
+    private static void ensureShield(ServerPlayerEntity player) {
+        SoulboundItemSystem.ensureEquippedOrPresent(player, PowerId.DIVINITY, SHIELD_TAG, () -> {
+            ItemStack shield = new ItemStack(Items.SHIELD);
+            shield.set(DataComponentTypes.CUSTOM_NAME, Text.literal("Aegis of Divinity").formatted(Formatting.GOLD, Formatting.BOLD));
+            shield.set(DataComponentTypes.UNBREAKABLE, Unit.INSTANCE);
+            return shield;
+        });
+    }
 }

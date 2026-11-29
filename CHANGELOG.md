@@ -1,5 +1,46 @@
 # Changelog
 
+## 3.0.0 — Compact 3-Key Controls, Dual-Path VFX Engine & SMP Rebalance (Java 21)
+
+### Compact 3-Key Control Scheme (19 Keys → 5 Keybinds)
+- Consolidated 19 separate keybinds down to **5 clean universal bindings**:
+  - **`G` / `Shift+G`**: Primary Ability & Primary Utility/Toggle
+  - **`H` / `Shift+H`**: Secondary Ability & Secondary Combo/Utility
+  - **`V` / `Shift+V`**: Ultimate & Awakening (also toggles **Grimoire of Light Mode** when held or active)
+  - **`2xSpace`**: Double-jump Flight toggle (`Boots of the Sky` & `Grimoire of Light`)
+  - **`F6`** (Destructive Awakening Confirmation) & **`U`** (3-Tab Power Menu)
+- Added **Smart Sneak Fallback** in `YPNetworking`: holding Shift on a power without a Sneak variant cleanly executes its base `G`/`H`/`V` ability instead of dropping inputs during PvP.
+
+### Rebuilt Dual-Path VFX Engine (Fixes Minimal / Sodium Extra Visibility)
+- Switched `VfxSystem.spawn` to per-player `ServerWorld.spawnParticles(player, effect, true, false, ...)` matching vanilla `/particle ... force`, resolving invisible ability particles under **Minimal** and **Sodium Extra** settings.
+- Upgraded `VfxEventPayload` and `ClientVfxSystem` to broadcast geometric VFX shapes (`SHOCKWAVE`, `TELEGRAPH`, `BEAM`, `HELIX`, `PILLAR`, `DOME`, `VORTEX`, `BURST`) spawning all **8 custom `yppowers:*` sprites** (`frost_shard`, `foxfire_wisp`, `rune`, `web_strand`, `soul_wisp`, `spark`, `toxic_bubble`, `dust_ring`) alongside scaled camera shake & FOV punch.
+
+### Rebalanced Survival + PvP Utility SMP Tuning (`schemaVersion = 4`)
+- Rebalanced cooldowns, Energy costs (`6.0/s` regen), capped burst/reflect damage, sprint/flight speeds, Pocket Domain fight duration (`45s`), and Awakening caps across all 17 powers while preserving every original ability and all `v2.4.0` anti-dupe, Grace, Bleeding, and lifecycle protections.
+
+## 2.4.0 — Clean-Slate Rebuild from v2.1.1 (Java 21) + Rebuilt 1.19.14 Content & Full Security Audit
+
+### Clean-Slate Architecture & Java 21 Port
+- **Rebuilt cleanly on top of `v2.1.1`** — pure modular `v2` architecture with zero legacy decompiled god-classes, clean nested `config/yppowers.json` (`schemaVersion = 3` with `rituals`, `awakenings`, and `artifacts` blocks), and clean structured `yppowers_v2_*` world saves.
+- **Java 21 Target (`>=21`)**: Compiled with JDK 21 (`options.release = 21`, `JAVA_21` Mixin compatibility, bytecode major version `65`) for out-of-the-box compatibility on Minecraft 1.21.11's default Java 21 runtime as well as Java 25.
+- **Unified Core & Systems**:
+  - Typed `AbilitySlot` (`0..19` wire IDs), `Power` Awakening hooks, `FlightSystem` (coordinated flight across all 5 flight sources), and `TestModeSystem` (`/yp test <player> on|off|status`).
+  - Split command tree (`YPCommands`, `PowerCommands`, `AllianceCommands`, `AdminCommands`).
+
+### Rebuilt 1.19.14 Features (Written Cleanly From Scratch)
+- **Rituals & 17 Power Awakenings (`P` + `F6` Destructive Confirmation)**: Clean `RitualStore`, `RitualSystem`, and `AwakeningSystem` supporting custom Ritual trials and active/passive Awakenings for all 17 powers, including Fire God's **Wither Ascendance** + `WitherAscendanceSkullEntity` (`I`), Poseidon's **Ocean Sink** confirmation UI, Teleport Gambit's **Structure Warp** GUI, GOAT's **High-Speed Ram**, Serious Punch's **Omni-Punch**, and advancements (`balright_bro`, `yummy_kebab`).
+- **World Artifacts (`ArtifactStore`, `ArtifactSpawnSystem`, `GrimoireSystem`, `GauntletSystem`)**:
+  - **Grimoire of Light**: World-unique spawning, anti-hiding container/slot/hopper/frame/shelf/void protection, custom flight, light beam, and skillset toggle (`J`).
+  - **Gauntlet of Darkness**: World-unique vault spawning, Blackened mob creation, and Dark Shockwave.
+- **Time Warper Private Dimension & Portable Chunks (`TimeDomainManager`, `PortableChunkSystem`)**: `yppowers:time_domain`, safe block-conserving **Capture Chunk** (`M`), and **Swap Chunk** (`Z`) with forbidden-block filtering.
+- **Expanded Power Moves**: Stick of Deletion **Position Swap** (`X`), Kitsune **Carry/Tunnel** (`C`), Shadow Archer **Special Arrows toggle** (`J`), **Arrow Swap** (`Y`), and in-memory **Bow Mode** (`O`), Teleport Gambit **Random Portal** (`V`) and **Structure Warp** (`P`), and Divinity **Stored Damage Reflect Burst**.
+- **Client VFX, HUD & 3-Tab Power Menu (`U` or `/yp guide`)**: 8 custom Minimal-safe particle types (`VfxParticles`, `VfxSpriteParticle`), `ClientVfxSystem` + `VfxCameraMixin` camera shake/FOV punch, `BOTTOM_RIGHT` HUD default, and 3-tab Power Menu (Power & Rituals, Powers Guide, HUD Settings).
+
+### Multi-Pass Bug & Exploit Audit Hardening
+- **Mixins & Combat Safety**: Re-entrant ThreadLocal damage-source stack in `LivingEntityMixin` and `PlayerEntityMixin`; `cir.setReturnValue(false)` for elemental immunities, allies, friendly minions, and Grace; Lightning channeler kill/combat-tag attribution; safe 16-bit `Short.MAX_VALUE` infinite fuel in `AbstractFurnaceBlockEntityMixin`; full Time Domain & Pocket Domain block protection in `ServerPlayerInteractionManagerMixin`.
+- **Anti-Dupe & World Integrity**: Block-conserving Portable Chunk capture (cuts source blocks, forbids liquids/multi-part/indestructible/vault/spawner/beacon/heavy-core blocks); in-memory Shadow Archer Bow Mode (never mutates/dupes bows); unbreakable temporary Ice Emperor blocks; safe Ghast Cannon & Wither Skull detonation respecting Grace, alliances, and protected domains; non-destructive `YPConfig` loader on malformed JSON.
+- **PvP, Grace & Lifecycle Cleanup**: Full Grace cancellation across freezes (`FreezeSystem.clearAllWithSync`), flights, domains, beams, pools, Time Stop, Black Holes, Helldive, and minions; bidirectional combat-tag checks on alliance commands; infinite-reflect `StackOverflowError` guard on Divinity Shield (`DamageTypes.THORNS` + ThreadLocal); chunk-unload-safe `SummonSystem` tracking; complete `onDeath`/`onDisconnect`/`onRemove`/`onServerStopped` cleanup across all 17 powers; and fixed `YPPowersGuideScreen` button layering and `ShadowArcherMorphScreen` dynamic pagination.
+
 ## 2.3.0 — Modular Architecture + Legacy Config & World-Save Compatibility
 
 ### Architecture & Modularity

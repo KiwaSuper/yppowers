@@ -1,9 +1,9 @@
 package com.yppowers.power.firegod;
-import com.yppowers.command.GraceManager;
+
 import com.yppowers.config.YPConfig;
-import com.yppowers.power.divinity.DivinityShieldPower;
-import com.yppowers.system.PowerCombatUtil;
-import net.minecraft.block.BlockState;
+import com.yppowers.system.CombatUtil;
+import com.yppowers.system.GraceSystem;
+import com.yppowers.system.VfxSystem;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.effect.StatusEffectInstance;
@@ -16,76 +16,77 @@ import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.hit.HitResult;
-import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.BlockView;
 import net.minecraft.world.World;
-import net.minecraft.world.World.ExplosionSourceType;
-import net.minecraft.world.explosion.Explosion;
-import net.minecraft.world.explosion.ExplosionBehavior;
 
+/**
+ * Clean custom Wither Skull projectile fired during Fire God's Wither Ascendance Awakening.
+ * Respects alliances, Grace period, and attributed indirectMagic damage without terrain griefing.
+ */
 public final class WitherAscendanceSkullEntity extends WitherSkullEntity {
-   public WitherAscendanceSkullEntity(World world, LivingEntity owner, Vec3d velocity) {
-      super(world, owner, velocity);
-   }
+    public WitherAscendanceSkullEntity(World world, LivingEntity owner, Vec3d velocity) {
+        super(world, owner, velocity);
+    }
 
-   @Override
-   protected void onCollision(HitResult hitResult) {
-      if (this.getEntityWorld() instanceof ServerWorld world) {
-         if (GraceManager.isActive(world.getServer())) {
+    @Override
+    protected void onEntityHit(EntityHitResult entityHitResult) {
+        if (!(this.getEntityWorld() instanceof ServerWorld world)) return;
+        if (world.getServer() == null || GraceSystem.isActive(world.getServer())) {
             this.discard();
             return;
-         }
-         Entity ownerEntity = this.getOwner();
-         if (hitResult instanceof EntityHitResult entityHit
-            && entityHit.getEntity() instanceof ServerPlayerEntity hitPlayer
-            && DivinityShieldPower.isShieldActive(hitPlayer)
-            && !(ownerEntity instanceof ServerPlayerEntity o && !PowerCombatUtil.canHarm(o, hitPlayer))) {
-            this.setVelocity(this.getVelocity().multiply(-1.0));
+        }
+        Entity owner = this.getOwner();
+        if (!(owner instanceof ServerPlayerEntity sp) || !sp.isAlive()) {
+            this.discard();
             return;
-         }
-         if (hitResult instanceof EntityHitResult entityHit
-            && ownerEntity instanceof ServerPlayerEntity owner
-            && entityHit.getEntity() instanceof LivingEntity target
-            && PowerCombatUtil.canHarm(owner, target)) {
-            YPConfig config = YPConfig.getInstance();
-            float damage = (float)Math.max(0.0, config.fire_god_wither_skull_damage);
-            if (damage > 0.0F && target.damage(world, this.getDamageSources().witherSkull(this, owner), damage)) {
-               int witherTicks = Math.max(0, config.fire_god_wither_skull_wither_ticks);
-               if (witherTicks > 0 && target.isAlive()) {
-                  target.addStatusEffect(new StatusEffectInstance(StatusEffects.WITHER, witherTicks, 0, false, true, true), owner);
-               }
-            }
-         }
+        }
+        Entity hit = entityHitResult.getEntity();
+        if (!CombatUtil.canHarm(sp, hit)) {
+            this.discard();
+            return;
+        }
+        float damage = (float) YPConfig.get().awakenings.witherSkullDamage;
+        if (hit instanceof LivingEntity living) {
+            living.damage(world, world.getDamageSources().indirectMagic(this, sp), damage);
+            living.addStatusEffect(new StatusEffectInstance(StatusEffects.WITHER, 100, 1));
+            living.setOnFireFor(5);
+        }
+        detonate(world, sp, hit);
+    }
 
-         final ServerPlayerEntity ownerx = ownerEntity instanceof ServerPlayerEntity player ? player : null;
-         float blastPower = (float)Math.max(0.0, YPConfig.getInstance().fire_god_wither_skull_explosion_power);
-         if (blastPower > 0.0F) {
-            ExplosionBehavior safeBlast = new ExplosionBehavior() {
-               @Override
-               public boolean canDestroyBlock(Explosion explosion, BlockView worldx, BlockPos pos, BlockState state, float power) {
-                  return false;
-               }
+    @Override
+    protected void onCollision(HitResult hitResult) {
+        if (!(this.getEntityWorld() instanceof ServerWorld world)) {
+            super.onCollision(hitResult);
+            return;
+        }
+        if (hitResult.getType() == HitResult.Type.ENTITY) {
+            onEntityHit((EntityHitResult) hitResult);
+            return;
+        }
+        if (world.getServer() == null || GraceSystem.isActive(world.getServer())
+                || !(this.getOwner() instanceof ServerPlayerEntity sp) || !sp.isAlive()) {
+            this.discard();
+            return;
+        }
+        detonate(world, sp, null);
+    }
 
-               @Override
-               public boolean shouldDamage(Explosion explosion, Entity entity) {
-                  return ownerx != null && PowerCombatUtil.canHarm(ownerx, entity);
-               }
-
-               @Override
-               public float getKnockbackModifier(Entity entity) {
-                  return ownerx != null && PowerCombatUtil.canHarm(ownerx, entity) ? 1.0F : 0.0F;
-               }
-            };
-            world.createExplosion(
-               this, this.getDamageSources().witherSkull(this, ownerx), safeBlast, this.getEntityPos(), blastPower, false, ExplosionSourceType.NONE
-            );
-         }
-
-         world.spawnParticles(ParticleTypes.SOUL_FIRE_FLAME, true, true, this.getX(), this.getY(), this.getZ(), 14, 0.18, 0.18, 0.18, 0.025);
-         world.playSound(null, this.getX(), this.getY(), this.getZ(), SoundEvents.ENTITY_WITHER_HURT, SoundCategory.PLAYERS, 0.65F, 1.25F);
-      }
-
-      this.discard();
-   }
+    private void detonate(ServerWorld world, ServerPlayerEntity sp, Entity directHit) {
+        if (this.isRemoved()) return;
+        Vec3d pos = this.getEntityPos();
+        float splashDamage = (float) (YPConfig.get().awakenings.witherSkullDamage * 0.65);
+        Box area = this.getBoundingBox().expand(3.5);
+        for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, area, LivingEntity::isAlive)) {
+            if (target == directHit || !CombatUtil.canHarm(sp, target)) continue;
+            if (target.getEntityPos().distanceTo(pos) > 3.5) continue;
+            target.damage(world, world.getDamageSources().indirectMagic(this, sp), splashDamage);
+            target.addStatusEffect(new StatusEffectInstance(StatusEffects.WITHER, 60, 0));
+        }
+        VfxSystem.burst(world, ParticleTypes.SOUL_FIRE_FLAME, pos, 16, 0.7, 0.08);
+        VfxSystem.burst(world, ParticleTypes.EXPLOSION, pos, 2, 0.3, 0.0);
+        VfxSystem.playSound(world, pos, SoundEvents.ENTITY_WITHER_BREAK_BLOCK, SoundCategory.PLAYERS, 0.9f, 1.1f);
+        this.discard();
+    }
 }

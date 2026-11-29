@@ -1,6 +1,6 @@
 package com.yppowers.mixin;
 
-import com.yppowers.artifact.GauntletOfDarknessManager;
+import com.yppowers.artifact.ArtifactSpawnSystem;
 import net.minecraft.block.entity.HopperBlockEntity;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.inventory.Inventory;
@@ -11,29 +11,19 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin({HopperBlockEntity.class})
+@Mixin(HopperBlockEntity.class)
 public abstract class HopperBlockEntityMixin {
-   @Inject(
-      method = {"transfer(Lnet/minecraft/inventory/Inventory;Lnet/minecraft/inventory/Inventory;Lnet/minecraft/item/ItemStack;Lnet/minecraft/util/math/Direction;)Lnet/minecraft/item/ItemStack;"},
-      at = {@At("HEAD")},
-      cancellable = true
-   )
-   private static void yppowers$restrictGauntletInventoryTransfer(
-      Inventory from, Inventory to, ItemStack stack, Direction side, CallbackInfoReturnable<ItemStack> cir
-   ) {
-      if (GauntletOfDarknessManager.isGauntlet(stack) && !GauntletOfDarknessManager.isAllowedStorageInventory(to)) {
-         cir.setReturnValue(stack);
-      }
-   }
+    @Inject(method = "extract(Lnet/minecraft/inventory/Inventory;Lnet/minecraft/entity/ItemEntity;)Z", at = @At("HEAD"), cancellable = true)
+    private static void yppowers$blockHopperExtractEntity(Inventory inventory, ItemEntity itemEntity, CallbackInfoReturnable<Boolean> cir) {
+        if (itemEntity != null && ArtifactSpawnSystem.isArtifact(itemEntity.getStack())) {
+            cir.setReturnValue(false);
+        }
+    }
 
-   @Inject(
-      method = {"extract(Lnet/minecraft/inventory/Inventory;Lnet/minecraft/entity/ItemEntity;)Z"},
-      at = {@At("HEAD")},
-      cancellable = true
-   )
-   private static void yppowers$keepDroppedGauntletOutOfHoppers(Inventory inventory, ItemEntity itemEntity, CallbackInfoReturnable<Boolean> cir) {
-      if (GauntletOfDarknessManager.isGauntlet(itemEntity.getStack())) {
-         cir.setReturnValue(false);
-      }
-   }
+    @Inject(method = "canInsert", at = @At("HEAD"), cancellable = true)
+    private static void yppowers$blockHopperInsert(Inventory inventory, ItemStack stack, int slot, Direction side, CallbackInfoReturnable<Boolean> cir) {
+        if (ArtifactSpawnSystem.isArtifact(stack) && !ArtifactSpawnSystem.isAllowedStorageInventory(inventory)) {
+            cir.setReturnValue(false);
+        }
+    }
 }

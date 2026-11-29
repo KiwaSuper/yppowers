@@ -1,90 +1,101 @@
 package com.yppowers.network;
 
-import com.yppowers.core.HudPill;
+import net.minecraft.network.RegistryByteBuf;
+
 import java.util.ArrayList;
 import java.util.List;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.packet.CustomPayload;
-import net.minecraft.util.Identifier;
 
-/** Full client HUD snapshot synced from server to client. */
+/** Compact server-to-client snapshot powering the upgraded YP Powers HUD and 3-tab Power Menu. */
 public record HudSnapshot(
-   String powerId,
-   String statusChip,
-   double energy,
-   double maxEnergy,
-   int bleedingTicks,
-   int lockoutTicks,
-   boolean graceActive,
-   boolean grimoireActive,
-   int combatTicks,
-   int maxCombatTicks,
-   List<HudPill> pills
-) implements CustomPayload {
-   public static final Id<HudSnapshot> ID = new Id<>(Identifier.of("yppowers", "hud_snapshot"));
+        String powerId,
+        String statusChip,
+        double energy,
+        double maxEnergy,
+        int bleedingTicks,
+        boolean graceActive,
+        int lockoutTicks,
+        int combatTicks,
+        int maxCombatTicks,
+        boolean awakeningUnlocked,
+        int awakeningCooldownTicks,
+        int awakeningMaxCooldownTicks,
+        boolean grimoireSkillsetActive,
+        String ritualSummary,
+        List<SlotEntry> slots
+) {
+    public record SlotEntry(
+            int slotWireId,
+            String label,
+            int cooldownTicks,
+            int maxCooldownTicks,
+            boolean isToggle,
+            boolean toggleActive,
+            boolean canAfford
+    ) {}
 
-   public static final PacketCodec<RegistryByteBuf, HudSnapshot> CODEC = PacketCodec.of(
-      (s, buf) -> {
-         buf.writeString(s.powerId(), 32);
-         buf.writeString(s.statusChip(), 64);
-         buf.writeDouble(s.energy());
-         buf.writeDouble(s.maxEnergy());
-         buf.writeVarInt(s.bleedingTicks());
-         buf.writeVarInt(s.lockoutTicks());
-         buf.writeBoolean(s.graceActive());
-         buf.writeBoolean(s.grimoireActive());
-         buf.writeVarInt(s.combatTicks());
-         buf.writeVarInt(s.maxCombatTicks());
-         List<HudPill> list = s.pills();
-         buf.writeVarInt(list.size());
-         for (HudPill p : list) {
-            buf.writeVarInt(p.keyWireId());
-            buf.writeString(p.label(), 48);
-            buf.writeVarInt(p.cooldownTicks());
-            buf.writeVarInt(p.maxCooldownTicks());
-            buf.writeBoolean(p.isToggle());
-            buf.writeBoolean(p.toggleActive());
-            buf.writeBoolean(p.canAfford());
-         }
-      },
-      buf -> {
-         String powerId = buf.readString(32);
-         String statusChip = buf.readString(64);
-         double energy = buf.readDouble();
-         double maxEnergy = buf.readDouble();
-         int bleedingTicks = buf.readVarInt();
-         int lockoutTicks = buf.readVarInt();
-         boolean graceActive = buf.readBoolean();
-         boolean grimoireActive = buf.readBoolean();
-         int combatTicks = buf.readVarInt();
-         int maxCombatTicks = buf.readVarInt();
-         int count = Math.max(0, Math.min(24, buf.readVarInt()));
-         List<HudPill> pills = new ArrayList<>(count);
-         for (int i = 0; i < count; i++) {
-            pills.add(new HudPill(
-               buf.readVarInt(),
-               buf.readString(48),
-               buf.readVarInt(),
-               buf.readVarInt(),
-               buf.readBoolean(),
-               buf.readBoolean(),
-               buf.readBoolean()
+    public static HudSnapshot empty() {
+        return new HudSnapshot("", "", 100.0, 100.0, 0, false, 0, 0, 600, false, 0, 0, false, "", List.of());
+    }
+
+    public static void write(HudSnapshot s, RegistryByteBuf buf) {
+        buf.writeString(s.powerId(), 32);
+        buf.writeString(s.statusChip(), 64);
+        buf.writeDouble(s.energy());
+        buf.writeDouble(s.maxEnergy());
+        buf.writeVarInt(s.bleedingTicks());
+        buf.writeBoolean(s.graceActive());
+        buf.writeVarInt(s.lockoutTicks());
+        buf.writeVarInt(s.combatTicks());
+        buf.writeVarInt(s.maxCombatTicks());
+        buf.writeBoolean(s.awakeningUnlocked());
+        buf.writeVarInt(s.awakeningCooldownTicks());
+        buf.writeVarInt(s.awakeningMaxCooldownTicks());
+        buf.writeBoolean(s.grimoireSkillsetActive());
+        buf.writeString(s.ritualSummary() == null ? "" : s.ritualSummary(), 160);
+        buf.writeVarInt(s.slots().size());
+        for (SlotEntry entry : s.slots()) {
+            buf.writeVarInt(entry.slotWireId());
+            buf.writeString(entry.label(), 24);
+            buf.writeVarInt(entry.cooldownTicks());
+            buf.writeVarInt(entry.maxCooldownTicks());
+            buf.writeBoolean(entry.isToggle());
+            buf.writeBoolean(entry.toggleActive());
+            buf.writeBoolean(entry.canAfford());
+        }
+    }
+
+    public static HudSnapshot read(RegistryByteBuf buf) {
+        String powerId = buf.readString(32);
+        String statusChip = buf.readString(64);
+        double energy = buf.readDouble();
+        double maxEnergy = buf.readDouble();
+        int bleedingTicks = buf.readVarInt();
+        boolean graceActive = buf.readBoolean();
+        int lockoutTicks = buf.readVarInt();
+        int combatTicks = buf.readVarInt();
+        int maxCombatTicks = buf.readVarInt();
+        boolean awakeningUnlocked = buf.readBoolean();
+        int awakeningCooldownTicks = buf.readVarInt();
+        int awakeningMaxCooldownTicks = buf.readVarInt();
+        boolean grimoireSkillsetActive = buf.readBoolean();
+        String ritualSummary = buf.readString(160);
+        int count = Math.max(0, Math.min(20, buf.readVarInt()));
+        List<SlotEntry> slots = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            slots.add(new SlotEntry(
+                    buf.readVarInt(),
+                    buf.readString(24),
+                    buf.readVarInt(),
+                    buf.readVarInt(),
+                    buf.readBoolean(),
+                    buf.readBoolean(),
+                    buf.readBoolean()
             ));
-         }
-         return new HudSnapshot(
-            powerId, statusChip, energy, maxEnergy, bleedingTicks, lockoutTicks,
-            graceActive, grimoireActive, combatTicks, maxCombatTicks, List.copyOf(pills)
-         );
-      }
-   );
-
-   public static HudSnapshot empty() {
-      return new HudSnapshot("", "", 100.0, 100.0, 0, 0, false, false, 0, 600, List.of());
-   }
-
-   @Override
-   public Id<? extends CustomPayload> getId() {
-      return ID;
-   }
+        }
+        return new HudSnapshot(
+                powerId, statusChip, energy, maxEnergy, bleedingTicks, graceActive, lockoutTicks,
+                combatTicks, maxCombatTicks, awakeningUnlocked, awakeningCooldownTicks,
+                awakeningMaxCooldownTicks, grimoireSkillsetActive, ritualSummary, slots
+        );
+    }
 }

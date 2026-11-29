@@ -1,14 +1,10 @@
 package com.yppowers.command;
 
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
-import com.mojang.brigadier.exceptions.CommandSyntaxException;
-import com.yppowers.alliance.AllianceManager;
 import com.yppowers.config.YPConfig;
+import com.yppowers.system.AllianceSystem;
 import com.yppowers.system.CombatTagSystem;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Set;
-import java.util.UUID;
+import com.yppowers.system.CooldownSystem;
 import net.minecraft.command.argument.EntityArgumentType;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.command.CommandManager;
@@ -20,159 +16,149 @@ import net.minecraft.text.MutableText;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 
-/** Consent-based alliance commands with combat-tag protection and offline name support. */
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+/** Consent-based alliance commands under {@code /yp alliance}. */
 final class AllianceCommands {
-   private AllianceCommands() {
-   }
+    private AllianceCommands() {}
 
-   static void attach(LiteralArgumentBuilder<ServerCommandSource> yp) {
-      yp.then(
-         CommandManager.literal("alliance")
-            .then(
-               CommandManager.literal("invite")
-                  .then(
-                     CommandManager.argument("player", EntityArgumentType.player())
-                        .executes(ctx -> sendInvite(ctx.getSource(), EntityArgumentType.getPlayer(ctx, "player")))
-                  )
-            )
-            .then(
-               CommandManager.literal("add")
-                  .then(
-                     CommandManager.argument("player", EntityArgumentType.player())
-                        .executes(ctx -> sendInvite(ctx.getSource(), EntityArgumentType.getPlayer(ctx, "player")))
-                  )
-            )
-            .then(
-               CommandManager.literal("accept")
-                  .then(
-                     CommandManager.argument("player", EntityArgumentType.player())
+    static void attach(LiteralArgumentBuilder<ServerCommandSource> yp) {
+        yp.then(CommandManager.literal("alliance")
+                .then(CommandManager.literal("invite")
+                        .then(CommandManager.argument("player", EntityArgumentType.player())
+                                .executes(ctx -> sendInvite(ctx.getSource(), EntityArgumentType.getPlayer(ctx, "player")))))
+                .then(CommandManager.literal("add")
+                        .then(CommandManager.argument("player", EntityArgumentType.player())
+                                .executes(ctx -> sendInvite(ctx.getSource(), EntityArgumentType.getPlayer(ctx, "player")))))
+                .then(CommandManager.literal("accept")
+                        .then(CommandManager.argument("player", EntityArgumentType.player())
+                                .executes(ctx -> {
+                                    ServerPlayerEntity self = ctx.getSource().getPlayerOrThrow();
+                                    ServerPlayerEntity sender = EntityArgumentType.getPlayer(ctx, "player");
+                                    if (blockInCombat(ctx.getSource(), self, self) || blockInCombat(ctx.getSource(), self, sender)) return 0;
+                                    MinecraftServer server = ctx.getSource().getServer();
+                                    AllianceSystem alliances = AllianceSystem.get(server);
+                                    if (!alliances.acceptInvite(self.getUuid(), sender.getUuid(), server.getTicks())) {
+                                        ctx.getSource().sendError(Text.literal("No pending alliance invite from "
+                                                + sender.getName().getString() + ".").formatted(Formatting.RED));
+                                        return 0;
+                                    }
+                                    alliances.rememberName(self.getUuid(), self.getName().getString());
+                                    alliances.rememberName(sender.getUuid(), sender.getName().getString());
+                                    ctx.getSource().sendFeedback(() -> Text.literal("You are now allied with "
+                                            + sender.getName().getString() + "!").formatted(Formatting.GREEN), false);
+                                    sender.sendMessage(Text.literal(self.getName().getString()
+                                            + " accepted your alliance invite!").formatted(Formatting.GREEN));
+                                    return 1;
+                                })))
+                .then(CommandManager.literal("decline")
+                        .then(CommandManager.argument("player", EntityArgumentType.player())
+                                .executes(ctx -> {
+                                    ServerPlayerEntity self = ctx.getSource().getPlayerOrThrow();
+                                    ServerPlayerEntity sender = EntityArgumentType.getPlayer(ctx, "player");
+                                    if (!AllianceSystem.get(ctx.getSource().getServer()).declineInvite(self.getUuid(), sender.getUuid())) {
+                                        ctx.getSource().sendError(Text.literal("No pending alliance invite from "
+                                                + sender.getName().getString() + ".").formatted(Formatting.RED));
+                                        return 0;
+                                    }
+                                    ctx.getSource().sendFeedback(() -> Text.literal("Declined alliance invite from "
+                                            + sender.getName().getString() + ".").formatted(Formatting.YELLOW), false);
+                                    sender.sendMessage(Text.literal(self.getName().getString()
+                                            + " declined your alliance invite.").formatted(Formatting.YELLOW));
+                                    return 1;
+                                })))
+                .then(CommandManager.literal("remove")
+                        .then(CommandManager.argument("player", EntityArgumentType.player())
+                                .executes(ctx -> {
+                                    ServerPlayerEntity self = ctx.getSource().getPlayerOrThrow();
+                                    ServerPlayerEntity other = EntityArgumentType.getPlayer(ctx, "player");
+                                    if (blockInCombat(ctx.getSource(), self, self) || blockInCombat(ctx.getSource(), self, other)) return 0;
+                                    AllianceSystem alliances = AllianceSystem.get(ctx.getSource().getServer());
+                                    if (!alliances.isAlly(self, other)) {
+                                        ctx.getSource().sendError(Text.literal("You are not allied with "
+                                                + other.getName().getString() + ".").formatted(Formatting.RED));
+                                        return 0;
+                                    }
+                                    alliances.removeAlliance(self.getUuid(), other.getUuid());
+                                    ctx.getSource().sendFeedback(() -> Text.literal("Removed alliance with "
+                                            + other.getName().getString()).formatted(Formatting.YELLOW), false);
+                                    other.sendMessage(Text.literal(self.getName().getString()
+                                            + " removed their alliance with you.").formatted(Formatting.RED));
+                                    return 1;
+                                })))
+                .then(CommandManager.literal("list")
                         .executes(ctx -> {
-                           ServerPlayerEntity self = ctx.getSource().getPlayerOrThrow();
-                           if (blockInCombat(ctx.getSource(), self)) return 0;
-                           ServerPlayerEntity sender = EntityArgumentType.getPlayer(ctx, "player");
-                           MinecraftServer server = ctx.getSource().getServer();
-                           AllianceManager alliances = AllianceManager.get(server);
-                           if (!alliances.acceptInvite(self.getUuid(), sender.getUuid(), server.getTicks())) {
-                              ctx.getSource().sendError(Text.literal("No pending alliance invite from " + sender.getName().getString() + ".").formatted(Formatting.RED));
-                              return 0;
-                           }
-                           alliances.rememberName(self.getUuid(), self.getName().getString());
-                           alliances.rememberName(sender.getUuid(), sender.getName().getString());
-                           ctx.getSource().sendFeedback(() -> Text.literal("You are now allied with " + sender.getName().getString() + "!").formatted(Formatting.GREEN), false);
-                           sender.sendMessage(Text.literal(self.getName().getString() + " accepted your alliance invite!").formatted(Formatting.GREEN));
-                           return 1;
-                        })
-                  )
-            )
-            .then(
-               CommandManager.literal("decline")
-                  .then(
-                     CommandManager.argument("player", EntityArgumentType.player())
-                        .executes(ctx -> {
-                           ServerPlayerEntity self = ctx.getSource().getPlayerOrThrow();
-                           ServerPlayerEntity sender = EntityArgumentType.getPlayer(ctx, "player");
-                           AllianceManager alliances = AllianceManager.get(ctx.getSource().getServer());
-                           if (!alliances.declineInvite(self.getUuid(), sender.getUuid())) {
-                              ctx.getSource().sendError(Text.literal("No pending alliance invite from " + sender.getName().getString() + ".").formatted(Formatting.RED));
-                              return 0;
-                           }
-                           ctx.getSource().sendFeedback(() -> Text.literal("Declined alliance invite from " + sender.getName().getString() + ".").formatted(Formatting.YELLOW), false);
-                           sender.sendMessage(Text.literal(self.getName().getString() + " declined your alliance invite.").formatted(Formatting.YELLOW));
-                           return 1;
-                        })
-                  )
-            )
-            .then(
-               CommandManager.literal("remove")
-                  .then(
-                     CommandManager.argument("player", EntityArgumentType.player())
-                        .executes(ctx -> {
-                           ServerPlayerEntity self = ctx.getSource().getPlayerOrThrow();
-                           if (blockInCombat(ctx.getSource(), self)) return 0;
-                           ServerPlayerEntity target = EntityArgumentType.getPlayer(ctx, "player");
-                           AllianceManager.get(ctx.getSource().getServer()).removeAlliance(self.getUuid(), target.getUuid());
-                           ctx.getSource().sendFeedback(() -> Text.literal("Removed alliance with " + target.getName().getString()).formatted(Formatting.YELLOW), false);
-                           target.sendMessage(Text.literal(self.getName().getString() + " removed their alliance with you.").formatted(Formatting.RED));
-                           return 1;
-                        })
-                  )
-            )
-            .then(
-               CommandManager.literal("list")
-                  .executes(ctx -> {
-                     ServerPlayerEntity self = ctx.getSource().getPlayerOrThrow();
-                     MinecraftServer server = ctx.getSource().getServer();
-                     AllianceManager alliances = AllianceManager.get(server);
-                     Set<UUID> allies = alliances.getAllies(self.getUuid());
-                     if (allies.isEmpty()) {
-                        ctx.getSource().sendFeedback(() -> Text.literal("You have no allies.").formatted(Formatting.YELLOW), false);
-                        return 1;
-                     }
-                     List<String> names = new ArrayList<>(allies.size());
-                     for (UUID allyId : allies) {
-                        boolean online = server.getPlayerManager().getPlayer(allyId) != null;
-                        String display = alliances.getDisplayName(server, allyId);
-                        names.add(online ? display : display + " (offline)");
-                     }
-                     ctx.getSource().sendFeedback(() -> Text.literal("Allies (" + names.size() + "): " + String.join(", ", names)).formatted(Formatting.GREEN), false);
-                     return 1;
-                  })
-            )
-      );
-   }
+                            ServerPlayerEntity self = ctx.getSource().getPlayerOrThrow();
+                            MinecraftServer server = ctx.getSource().getServer();
+                            AllianceSystem alliances = AllianceSystem.get(server);
+                            Set<UUID> allyIds = alliances.getAllies(self.getUuid());
+                            if (allyIds.isEmpty()) {
+                                ctx.getSource().sendFeedback(() -> Text.literal("You have no allies.").formatted(Formatting.YELLOW), false);
+                                return 1;
+                            }
+                            List<String> names = new ArrayList<>(allyIds.size());
+                            for (UUID id : allyIds) {
+                                boolean online = server.getPlayerManager().getPlayer(id) != null;
+                                String display = alliances.getDisplayName(server, id);
+                                names.add(online ? display : display + " (offline)");
+                            }
+                            ctx.getSource().sendFeedback(() -> Text.literal("Allies (" + names.size() + "): "
+                                    + String.join(", ", names)).formatted(Formatting.GREEN), false);
+                            return 1;
+                        })));
+    }
 
-   private static boolean blockInCombat(ServerCommandSource source, ServerPlayerEntity player) {
-      YPConfig cfg = YPConfig.getInstance();
-      if (cfg.combat_tag_enabled && cfg.combat_tag_block_alliance_changes && CombatTagSystem.isTagged(player.getUuid())) {
-         source.sendError(
-            Text.literal("You cannot change alliances while in PvP combat (" + CombatTagSystem.formatSeconds(CombatTagSystem.getRemainingTicks(player.getUuid())) + " remaining).")
-               .formatted(Formatting.RED)
-         );
-         return true;
-      }
-      return false;
-   }
+    private static boolean blockInCombat(ServerCommandSource source, ServerPlayerEntity self, ServerPlayerEntity subject) {
+        if (YPConfig.get().combat.enabled && YPConfig.get().combat.blockAllianceChangesInCombat
+                && CombatTagSystem.isTagged(subject.getUuid())) {
+            String who = subject == self ? "You cannot" : subject.getName().getString() + " cannot";
+            source.sendError(Text.literal(who + " change alliances while in PvP combat ("
+                    + CooldownSystem.formatSeconds(CombatTagSystem.getRemainingTicks(subject.getUuid())) + " remaining).")
+                    .formatted(Formatting.RED));
+            return true;
+        }
+        return false;
+    }
 
-   private static int sendInvite(ServerCommandSource source, ServerPlayerEntity other) throws CommandSyntaxException {
-      ServerPlayerEntity self = source.getPlayerOrThrow();
-      if (blockInCombat(source, self)) return 0;
-      MinecraftServer server = source.getServer();
-      AllianceManager alliances = AllianceManager.get(server);
-      return switch (alliances.sendInvite(self.getUuid(), other.getUuid(), server.getTicks())) {
-         case SELF_INVITE -> {
-            source.sendError(Text.literal("You cannot ally with yourself.").formatted(Formatting.RED));
-            yield 0;
-         }
-         case ALREADY_ALLIED -> {
-            source.sendError(Text.literal("You are already allied with " + other.getName().getString() + ".").formatted(Formatting.YELLOW));
-            yield 0;
-         }
-         case ALREADY_PENDING -> {
-            source.sendError(Text.literal("You already have a pending invite to " + other.getName().getString() + ".").formatted(Formatting.YELLOW));
-            yield 0;
-         }
-         case SENT -> {
-            String senderName = self.getName().getString();
-            source.sendFeedback(() -> Text.literal("Sent alliance invite to " + other.getName().getString() + " (expires in 60s).").formatted(Formatting.AQUA), false);
-            MutableText acceptBtn = Text.literal("[Accept]")
-               .formatted(Formatting.GREEN, Formatting.BOLD)
-               .styled(s -> s
-                  .withClickEvent(new ClickEvent.RunCommand("/yp alliance accept " + senderName))
-                  .withHoverEvent(new HoverEvent.ShowText(Text.literal("Accept alliance with " + senderName))));
-            MutableText declineBtn = Text.literal("[Decline]")
-               .formatted(Formatting.RED, Formatting.BOLD)
-               .styled(s -> s
-                  .withClickEvent(new ClickEvent.RunCommand("/yp alliance decline " + senderName))
-                  .withHoverEvent(new HoverEvent.ShowText(Text.literal("Decline alliance invite"))));
-            other.sendMessage(
-               Text.literal(senderName + " invited you to an alliance! ")
-                  .formatted(Formatting.GOLD)
-                  .append(acceptBtn)
-                  .append(Text.literal(" "))
-                  .append(declineBtn)
-            );
-            yield 1;
-         }
-      };
-   }
+    private static int sendInvite(ServerCommandSource source, ServerPlayerEntity other)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        ServerPlayerEntity self = source.getPlayerOrThrow();
+        if (blockInCombat(source, self, self) || blockInCombat(source, self, other)) return 0;
+        MinecraftServer server = source.getServer();
+        AllianceSystem.InviteResult result = AllianceSystem.get(server).sendInvite(self.getUuid(), other.getUuid(), server.getTicks());
+        switch (result) {
+            case SELF_INVITE -> {
+                source.sendError(Text.literal("You cannot ally with yourself.").formatted(Formatting.RED));
+                return 0;
+            }
+            case ALREADY_ALLIED -> {
+                source.sendError(Text.literal("You are already allied with " + other.getName().getString() + ".").formatted(Formatting.YELLOW));
+                return 0;
+            }
+            case ALREADY_PENDING -> {
+                source.sendError(Text.literal("You already have a pending invite to " + other.getName().getString() + ".").formatted(Formatting.YELLOW));
+                return 0;
+            }
+            case SENT -> {
+                String senderName = self.getName().getString();
+                source.sendFeedback(() -> Text.literal("Sent alliance invite to " + other.getName().getString()
+                        + " (expires in 60s).").formatted(Formatting.AQUA), false);
+                MutableText acceptBtn = Text.literal("[Accept]")
+                        .formatted(Formatting.GREEN, Formatting.BOLD)
+                        .styled(s -> s.withClickEvent(new ClickEvent.RunCommand("/yp alliance accept " + senderName))
+                                .withHoverEvent(new HoverEvent.ShowText(Text.literal("Accept alliance with " + senderName))));
+                MutableText declineBtn = Text.literal("[Decline]")
+                        .formatted(Formatting.RED, Formatting.BOLD)
+                        .styled(s -> s.withClickEvent(new ClickEvent.RunCommand("/yp alliance decline " + senderName))
+                                .withHoverEvent(new HoverEvent.ShowText(Text.literal("Decline alliance invite"))));
+                other.sendMessage(Text.literal(senderName + " invited you to an alliance! ")
+                        .formatted(Formatting.GOLD).append(acceptBtn).append(Text.literal(" ")).append(declineBtn));
+                return 1;
+            }
+        }
+        return 0;
+    }
 }

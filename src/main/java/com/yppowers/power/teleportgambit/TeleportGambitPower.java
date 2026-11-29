@@ -1,396 +1,292 @@
 package com.yppowers.power.teleportgambit;
-import com.yppowers.core.AbilityKey;
-import com.yppowers.core.HudPill;
-import java.util.List;
-import com.yppowers.system.TargetingUtil;
-import com.yppowers.system.EpicVfx;
 
+import com.yppowers.config.PowerConfigs;
 import com.yppowers.config.YPConfig;
-import com.yppowers.power.Power;
-import com.yppowers.power.PowerManager;
-import com.yppowers.power.PowerType;
-import com.yppowers.power.timewarper.TimeWarperDomainManager;
-import com.yppowers.progression.RitualManager;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
-import java.util.Map.Entry;
-import net.minecraft.block.BlockState;
+import com.yppowers.core.AbilitySlot;
+import com.yppowers.core.AbilitySpec;
+import com.yppowers.core.Power;
+import com.yppowers.core.PowerId;
+import com.yppowers.network.YPNetworking;
+import com.yppowers.progression.RitualSystem;
+import com.yppowers.system.CombatUtil;
+import com.yppowers.system.CooldownSystem;
+import com.yppowers.system.TempBlockSystem;
+import com.yppowers.system.TestModeSystem;
+import com.yppowers.system.VfxSystem;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.particle.ParticleTypes;
-import net.minecraft.registry.RegistryKey;
+import net.minecraft.registry.RegistryKeys;
+import net.minecraft.registry.entry.RegistryEntryList;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.World;
+import net.minecraft.world.gen.structure.Structure;
 
-public class TeleportGambitPower extends Power {
-   private final Map<UUID, Integer> activePads = new HashMap<>();
-   private final Map<UUID, Integer> gatewayCooldowns = new HashMap<>();
-   private final Map<UUID, BlockPos> padPositions = new HashMap<>();
-   private final Map<UUID, BlockState> originalBlocks = new HashMap<>();
-   private final Map<UUID, RegistryKey<World>> padWorlds = new HashMap<>();
-   private final Map<UUID, Long> transferLockoutUntil = new HashMap<>();
-   private static final int TRANSFER_LOCKOUT_TICKS = 20;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
-   @Override
-   public PowerType getType() {
-      return PowerType.GAMBIT;
-   }
+/** Teleport Gambit: short-lived forward End Portal Gateway (G) and Pocket Domain Expansion (H). */
+public final class TeleportGambitPower extends Power {
+    private static final String CD_GATEWAY = "teleport_gambit_gateway";
+    private static final String CD_RANDOM_PORTAL = "teleport_gambit_random_portal";
+    private static final String CD_STRUCTURE_SEARCH = "teleport_gambit_structure_search";
 
-   @Override
-   public void onSecondaryActivate(ServerPlayerEntity player) {
-      TeleportGambitDomainManager.beginCharge(player);
-   }
+    private record ActiveGateway(ServerWorld world, BlockPos pos, Vec3d lookDir, int expiresAtTick) {}
 
-   @Override
-   public void onTertiaryActivate(ServerPlayerEntity player) {
-      TeleportGambitRandomPortalManager.open(player);
-   }
+    private final Map<UUID, ActiveGateway> activeGateways = new HashMap<>();
+    private final DomainManager domainManager = new DomainManager();
+    private final RandomPortalManager randomPortalManager = new RandomPortalManager();
 
-   @Override
-   public boolean canUseKey(ServerPlayerEntity player, int keyType) {
-      if (keyType != 2) {
-         return true;
-      } else if (player.getEntityWorld().getRegistryKey().equals(TeleportGambitDomainManager.DOMAIN_KEY)
-         && !TeleportGambitRandomPortalManager.hasReturnGroup(player.getUuid())) {
-         player.sendMessage(Text.literal("The Gambit Gate cannot be opened from inside your private Domain."), true);
-         return false;
-      } else if (TeleportGambitRandomPortalManager.hasActivePortal(player.getUuid())) {
-         player.sendMessage(Text.literal("Your random portal circle is already charging."), true);
-         return false;
-      } else if (TeleportGambitRandomPortalManager.hasReturnGroup(player.getUuid())) {
-         return true;
-      } else {
-         int cooldown = TeleportGambitRandomPortalManager.getCooldownTicks(player.getUuid());
-         if (cooldown > 0) {
-            player.sendMessage(Text.literal("Random Portal cooldown: " + (cooldown + 19) / 20 + "s"), true);
-            return false;
-         } else {
-            return true;
-         }
-      }
-   }
+    @Override
+    public PowerId id() {
+        return PowerId.GAMBIT;
+    }
 
-   @Override
-   public void onPlayerDeath(ServerPlayerEntity player) {
-      this.removePad(player, true);
-      if (player.getEntityWorld().getServer() != null) {
-         TeleportGambitRandomPortalManager.returnGroup(player.getEntityWorld().getServer(), player.getUuid(), player, true);
-      }
+    @Override
+    public boolean hasActiveAwakening() {
+        return true;
+    }
 
-      TeleportGambitRandomPortalManager.cancel(player.getUuid());
-      TeleportGambitDomainManager.onPlayerDeath(player);
-   }
+    @Override
+    public void onAwakeningActivate(ServerPlayerEntity player) {
+        YPNetworking.sendOpenStructureScreen(player);
+    }
 
-   @Override
-   public void onPlayerRespawn(ServerPlayerEntity player, ServerPlayerEntity oldPlayer) {
-      TeleportGambitRandomPortalManager.restorePendingReturn(player);
-   }
+    public void teleportToStructure(ServerPlayerEntity player, String requestedStructureId) {
+        if (player == null || !(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+        var dim = world.getRegistryKey();
+        if (dim.equals(DomainManager.DOMAIN_KEY) || dim.equals(com.yppowers.power.timewarper.TimeDomainManager.TIME_DOMAIN_KEY)) {
+            player.sendMessage(Text.literal("Structure Warp cannot be used inside a pocket dimension.").formatted(Formatting.RED), true);
+            return;
+        }
+        MinecraftServer server = world.getServer();
+        if (com.yppowers.system.EnergySystem.get(server).isBleeding(player.getUuid())) return;
+        CooldownSystem cds = CooldownSystem.get(server);
+        if (!TestModeSystem.isEnabled(player.getUuid())) {
+            if (!cds.checkReady(player, awakeningCooldownKey(), "Structure Teleport")) return;
+            if (!cds.checkReady(player, CD_STRUCTURE_SEARCH, "Structure Search")) return;
+        }
+        Identifier id = Identifier.tryParse(requestedStructureId == null ? "" : requestedStructureId.trim());
+        if (id == null) {
+            player.sendMessage(Text.literal("Invalid structure ID.").formatted(Formatting.RED), true);
+            return;
+        }
+        var reg = world.getRegistryManager().getOrThrow(RegistryKeys.STRUCTURE);
+        var entryOpt = reg.getOptional(net.minecraft.registry.RegistryKey.of(RegistryKeys.STRUCTURE, id));
+        if (entryOpt.isEmpty()) {
+            player.sendMessage(Text.literal("Unknown structure: " + id).formatted(Formatting.RED), true);
+            return;
+        }
+        cds.set(player.getUuid(), CD_STRUCTURE_SEARCH, YPConfig.get().awakenings.gambitStructureSearchCooldownTicks);
+        var found = world.getChunkManager().getChunkGenerator().locateStructure(
+                world, RegistryEntryList.of(entryOpt.get()), player.getBlockPos(),
+                YPConfig.get().awakenings.gambitStructureSearchChunks, false);
+        if (found == null) {
+            player.sendMessage(Text.literal("No " + id.getPath() + " found in this dimension.").formatted(Formatting.YELLOW), true);
+            return;
+        }
+        BlockPos dest = RandomPortalManager.safeArrival(world, found.getFirst().getX(), found.getFirst().getZ());
+        if (dest == null || !world.getWorldBorder().contains(dest)) {
+            player.sendMessage(Text.literal("No safe landing near " + id.getPath() + ".").formatted(Formatting.YELLOW), true);
+            return;
+        }
+        player.requestTeleport(dest.getX() + 0.5, dest.getY(), dest.getZ() + 0.5);
+        player.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOW_FALLING, 80, 0));
+        if (!TestModeSystem.isEnabled(player.getUuid())) {
+            cds.setPersistent(player.getUuid(), awakeningCooldownKey(), YPConfig.get().awakenings.gambitStructureCooldownSeconds * 20);
+        }
+        VfxSystem.shockwave(world, ParticleTypes.PORTAL, ParticleTypes.END_ROD, Vec3d.ofCenter(dest), 4.0, 32);
+        VfxSystem.playSound(world, Vec3d.ofCenter(dest), SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.PLAYERS, 1.3f, 0.9f);
+        player.sendMessage(Text.literal("Warped to " + id.getPath() + "!").formatted(Formatting.AQUA, Formatting.BOLD), true);
+    }
 
-   @Override
-   public void onPlayerJoin(ServerPlayerEntity player) {
-      TeleportGambitRandomPortalManager.restorePendingReturn(player);
-   }
+    @Override
+    public List<AbilitySpec> hudAbilities(ServerPlayerEntity player) {
+        return List.of(
+                AbilitySpec.active(AbilitySlot.PRIMARY, "Gateway", CD_GATEWAY),
+                AbilitySpec.active(AbilitySlot.SECONDARY, "Pocket Domain", DomainManager.CD_DOMAIN),
+                AbilitySpec.active(AbilitySlot.ULTIMATE, "Random Portal", CD_RANDOM_PORTAL)
+        );
+    }
 
-   @Override
-   public void onPrimaryActivate(ServerPlayerEntity player) {
-      UUID uuid = player.getUuid();
-      if (this.activePads.containsKey(uuid)) {
-         player.sendMessage(Text.literal("Your gateway is already active."), true);
-      } else {
-         int cooldown = this.gatewayCooldowns.getOrDefault(uuid, 0);
-         if (cooldown > 0) {
-            player.sendMessage(Text.literal("Gateway on cooldown: " + (cooldown + 19) / 20 + "s"), true);
-         } else {
-            BlockPos pos = player.getBlockPos().down().toImmutable();
-            ServerWorld world = player.getEntityWorld();
-            BlockState oldState = world.getBlockState(pos);
-            if (world.isInBuildLimit(pos)
-               && world.getWorldBorder().contains(pos)
-               && TimeWarperDomainManager.mayModifyBlock(player, pos)
-               && !oldState.hasBlockEntity()
-               && !(oldState.getHardness(world, pos) < 0.0F)) {
-               this.originalBlocks.put(uuid, oldState);
-               this.padWorlds.put(uuid, world.getRegistryKey());
-               this.padPositions.put(uuid, pos);
-               this.activePads.put(uuid, Math.max(1, YPConfig.getInstance().teleport_gambit_gateway_duration_ticks));
-               world.setBlockState(pos, Blocks.END_PORTAL.getDefaultState(), 3);
-               int configuredCooldown = Math.max(0, YPConfig.getInstance().teleport_gambit_gateway_cooldown_ticks);
-               if (configuredCooldown > 0) {
-                  this.gatewayCooldowns.put(uuid, configuredCooldown);
-               }
+    @Override
+    public String hudStatusChip(ServerPlayerEntity player) {
+        if (domainManager.isInDomainSession(player.getUuid())) return "IN DOMAIN";
+        if (domainManager.isCharging(player.getUuid())) return "Charging Domain...";
+        return activeGateways.containsKey(player.getUuid()) ? "Gateway Open" : "";
+    }
 
-               world.playSound(null, pos, SoundEvents.BLOCK_END_PORTAL_SPAWN, SoundCategory.PLAYERS, 1.0F, 1.0F);
-               world.spawnParticles(ParticleTypes.REVERSE_PORTAL, true, true, pos.getX() + 0.5, pos.getY() + 0.1, pos.getZ() + 0.5, 30, 0.35, 0.05, 0.35, 0.1);
-               EpicVfx.activation(world, pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 1.2);
-               EpicVfx.column(world, ParticleTypes.REVERSE_PORTAL, pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 4.0, 12);
-               EpicVfx.cue(world, player.getId(), "teleport_gambit", "gateway", pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, Vec3d.ZERO, 1.2F, 24, 0.0F);
-            } else {
-               player.sendMessage(Text.literal("A gateway cannot replace this block."), true);
+    @Override
+    public boolean supportsSlot(ServerPlayerEntity player, AbilitySlot slot) {
+        return slot == AbilitySlot.PRIMARY || slot == AbilitySlot.SECONDARY || slot == AbilitySlot.ULTIMATE;
+    }
+
+    @Override
+    public boolean canActivate(ServerPlayerEntity player, AbilitySlot slot) {
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server == null) return false;
+        CooldownSystem cds = CooldownSystem.get(server);
+        if (slot == AbilitySlot.PRIMARY) {
+            return cds.checkReady(player, CD_GATEWAY, "Gateway");
+        }
+        if (slot == AbilitySlot.SECONDARY) {
+            if (domainManager.isBusy(player.getUuid())) {
+                player.sendMessage(Text.literal("Domain is already active or charging.").formatted(Formatting.YELLOW), true);
+                return false;
             }
-         }
-      }
-   }
-
-   @Override
-   public void tick(ServerPlayerEntity player) {
-      UUID uuid = player.getUuid();
-      int cooldown = this.gatewayCooldowns.getOrDefault(uuid, 0);
-      if (cooldown > 0) {
-         if (--cooldown <= 0) {
-            this.gatewayCooldowns.remove(uuid);
-         } else {
-            this.gatewayCooldowns.put(uuid, cooldown);
-         }
-      }
-
-      if (this.activePads.containsKey(uuid)) {
-         ServerWorld world = player.getEntityWorld();
-         BlockPos padPos = this.padPositions.get(uuid);
-         int ticksLeft = this.activePads.get(uuid) - 1;
-         if (padPos != null && world.getRegistryKey().equals(this.padWorlds.get(uuid))) {
-            ServerPlayerEntity entrant = null;
-            long now = world.getTime();
-
-            for (ServerPlayerEntity candidatePlayer : player.getEntityWorld().getServer().getPlayerManager().getPlayerList()) {
-               if (candidatePlayer.getEntityWorld() == world && isAtPad(candidatePlayer, padPos)) {
-                  Long lockoutUntil = this.transferLockoutUntil.get(candidatePlayer.getUuid());
-                  if (lockoutUntil != null) {
-                     if (now < lockoutUntil) {
-                        continue;
-                     }
-
-                     this.transferLockoutUntil.remove(candidatePlayer.getUuid());
-                  }
-
-                  entrant = candidatePlayer;
-                  break;
-               }
+            return cds.checkReady(player, DomainManager.CD_DOMAIN, "Pocket Domain");
+        }
+        if (slot == AbilitySlot.ULTIMATE) {
+            var dim = player.getEntityWorld().getRegistryKey();
+            if (dim.equals(DomainManager.DOMAIN_KEY) || dim.equals(com.yppowers.power.timewarper.TimeDomainManager.TIME_DOMAIN_KEY)) {
+                player.sendMessage(Text.literal("Random Portal cannot be opened inside a pocket dimension.").formatted(Formatting.RED), true);
+                return false;
             }
+            return cds.checkReady(player, CD_RANDOM_PORTAL, "Random Portal");
+        }
+        return false;
+    }
 
-            if (entrant != null) {
-               Vec3d look = entrant.getRotationVec(1.0F).normalize();
-               BlockPos dest = null;
+    @Override
+    public void activate(ServerPlayerEntity player, AbilitySlot slot) {
+        if (slot == AbilitySlot.PRIMARY) openGateway(player);
+        else if (slot == AbilitySlot.SECONDARY) domainManager.beginCharge(player);
+        else if (slot == AbilitySlot.ULTIMATE) spawnRandomPortal(player);
+    }
 
-               for (int distance = 25; distance <= 50; distance++) {
-                  BlockPos candidate = BlockPos.ofFloored(entrant.getEyePos().add(look.multiply(distance)));
-                  if (this.isSafe(world, candidate, entrant)) {
-                     dest = candidate;
-                     break;
-                  }
-               }
+    private void spawnRandomPortal(ServerPlayerEntity player) {
+        if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+        Vec3d pos = player.getEntityPos().add(CombatUtil.safeLook(player).multiply(2.5));
+        randomPortalManager.spawnPortal(player, pos, 200);
+        CooldownSystem.get(world.getServer()).set(player.getUuid(), CD_RANDOM_PORTAL, 240);
+        player.sendMessage(Text.literal("Opened a Random Gambit Portal!").formatted(Formatting.AQUA), true);
+    }
 
-               if (dest == null) {
-                  for (int distancex = 51; distancex <= 256 && dest == null; distancex++) {
-                     BlockPos candidate = BlockPos.ofFloored(entrant.getEyePos().add(look.multiply(distancex)));
-                     if (this.isSafe(world, candidate, entrant)) {
-                        dest = candidate;
-                     }
-                  }
+    private void openGateway(ServerPlayerEntity player) {
+        if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+        PowerConfigs.TeleportGambit cfg = YPConfig.get().powers.teleportGambit;
+        Vec3d look = CombatUtil.safeLook(player);
+        BlockPos portalPos = BlockPos.ofFloored(player.getEntityPos().add(look.x * 2.0, 0.0, look.z * 2.0));
+        if (!world.getBlockState(portalPos).isAir()) portalPos = portalPos.up();
 
-                  for (int distancexx = 24; distancexx >= 1 && dest == null; distancexx--) {
-                     BlockPos candidate = BlockPos.ofFloored(entrant.getEyePos().add(look.multiply(distancexx)));
-                     if (this.isSafe(world, candidate, entrant)) {
-                        dest = candidate;
-                     }
-                  }
-               }
+        if (!TempBlockSystem.setTemporary(world, portalPos, Blocks.END_PORTAL.getDefaultState(),
+                cfg.gatewayDurationTicks, "gambit_gateway", true, null)) {
+            player.sendMessage(Text.literal("Cannot place Gateway here!").formatted(Formatting.RED), true);
+            return;
+        }
 
-               if (dest != null) {
-                  world.spawnParticles(ParticleTypes.PORTAL, true, true, entrant.getX(), entrant.getY(), entrant.getZ(), 24, 0.5, 0.5, 0.5, 0.1);
-                  EpicVfx.implosion(world, ParticleTypes.PORTAL, entrant.getX(), entrant.getY() + 0.2, entrant.getZ(), 1.8, 18, 0.25);
-                  this.transferLockoutUntil.put(entrant.getUuid(), world.getTime() + 20L);
-                  boolean wasInDanger = RitualManager.isInDanger(entrant);
-                  boolean teleported = entrant.teleport(
-                     world, dest.getX() + 0.5, dest.getY(), dest.getZ() + 0.5, Set.of(), entrant.getYaw(), entrant.getPitch(), false
-                  );
-                  if (teleported) {
-                     RitualManager.recordDangerEscape(entrant, wasInDanger);
-                     EpicVfx.cue(
-                        world, entrant.getId(), "teleport_gambit", "arrival", dest.getX() + 0.5, dest.getY(), dest.getZ() + 0.5, Vec3d.ZERO, 1.2F, 18, 0.0F
-                     );
-                  }
+        activeGateways.put(player.getUuid(), new ActiveGateway(
+                world, portalPos.toImmutable(), look, world.getServer().getTicks() + cfg.gatewayDurationTicks));
+        CooldownSystem.get(world.getServer()).set(player.getUuid(), CD_GATEWAY, cfg.gatewayCooldownTicks);
+        VfxSystem.ring(world, ParticleTypes.PORTAL, Vec3d.ofCenter(portalPos), 1.4, 20, 0.1);
+        VfxSystem.playSound(world, Vec3d.ofCenter(portalPos), SoundEvents.BLOCK_END_PORTAL_FRAME_FILL, SoundCategory.PLAYERS, 1.0f, 1.2f);
+    }
 
-                  entrant.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOW_FALLING, 60, 0));
-                  entrant.addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 40, 1));
-                  world.spawnParticles(ParticleTypes.PORTAL, true, true, dest.getX() + 0.5, dest.getY() + 1.0, dest.getZ() + 0.5, 24, 0.5, 0.8, 0.5, 0.1);
-                  EpicVfx.shockwave(world, dest.getX() + 0.5, dest.getY(), dest.getZ() + 0.5, 4.0);
-                  EpicVfx.column(world, ParticleTypes.REVERSE_PORTAL, dest.getX() + 0.5, dest.getY(), dest.getZ() + 0.5, 4.0, 12);
-                  world.playSound(null, dest, SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.PLAYERS, 1.0F, 1.0F);
-                  this.removePad(player, true);
-                  return;
-               }
-            }
+    @Override
+    public void onPlayerTick(ServerPlayerEntity player) {
+        ActiveGateway gw = activeGateways.get(player.getUuid());
+        if (gw == null || player.getEntityWorld().getServer() == null) return;
+        if (player.getEntityWorld().getServer().getTicks() >= gw.expiresAtTick()) {
+            activeGateways.remove(player.getUuid());
+            return;
+        }
+        if (player.getEntityWorld() == gw.world() && player.getBlockPos().isWithinDistance(gw.pos(), 1.35)) {
+            activeGateways.remove(player.getUuid());
+            TempBlockSystem.restoreNow(gw.world(), gw.pos());
+            RitualSystem.recordDangerEscape(player);
+            teleportThroughGateway(player, gw.world(), gw.lookDir());
+        }
+    }
 
-            if (ticksLeft % 3 == 0) {
-               world.spawnParticles(ParticleTypes.REVERSE_PORTAL, true, true, padPos.getX() + 0.5, padPos.getY() + 0.1, padPos.getZ() + 0.5, 2, 0.2, 0.05, 0.2, 0.02);
-            }
+    private static void teleportThroughGateway(ServerPlayerEntity player, ServerWorld world, Vec3d look) {
+        double dist = 25.0 + world.random.nextDouble() * 25.0; // 25–50 blocks forward
+        Vec3d horiz = new Vec3d(look.x, 0.0, look.z);
+        horiz = horiz.lengthSquared() < 1.0e-4 ? new Vec3d(0, 0, 1) : horiz.normalize();
+        var border = world.getWorldBorder();
+        double rawX = Math.max(border.getBoundWest() + 4, Math.min(border.getBoundEast() - 4, player.getX() + horiz.x * dist));
+        double rawZ = Math.max(border.getBoundNorth() + 4, Math.min(border.getBoundSouth() - 4, player.getZ() + horiz.z * dist));
+        BlockPos dest = BlockPos.ofFloored(rawX, player.getY(), rawZ);
+        BlockPos safe = findSafeLanding(world, dest);
+        if (safe == null) {
+            player.sendMessage(Text.literal("Gateway destination blocked — no safe ground.").formatted(Formatting.YELLOW), true);
+            return;
+        }
 
-            if (ticksLeft % 10 == 0) {
-               EpicVfx.helix(world, ParticleTypes.REVERSE_PORTAL, padPos.getX() + 0.5, padPos.getY() + 0.1, padPos.getZ() + 0.5, 2.0, 0.35, 1.0, 8, 0.035);
-            }
+        player.requestTeleport(safe.getX() + 0.5, safe.getY(), safe.getZ() + 0.5);
+        player.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOW_FALLING, 60, 0));
+        player.addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 40, 1));
+        VfxSystem.burst(world, ParticleTypes.PORTAL, Vec3d.ofCenter(safe), 30, 0.6, 0.15);
+        VfxSystem.playSound(world, Vec3d.ofCenter(safe), SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.PLAYERS, 1.0f, 1.0f);
+    }
 
-            if (ticksLeft <= 0) {
-               boolean wasPortal = world.getBlockState(padPos).isOf(Blocks.END_PORTAL);
-               this.removePad(player, true);
-               if (wasPortal && !world.getBlockState(padPos).isOf(Blocks.END_PORTAL)) {
-                  EpicVfx.implosion(world, ParticleTypes.REVERSE_PORTAL, padPos.getX() + 0.5, padPos.getY() + 0.15, padPos.getZ() + 0.5, 1.3, 14, 0.15);
-               }
-            } else {
-               this.activePads.put(uuid, ticksLeft);
-            }
-         } else {
-            this.removePad(player, true);
-         }
-      }
-   }
+    private static BlockPos findSafeLanding(ServerWorld world, BlockPos approx) {
+        int maxY = world.getRegistryKey() == net.minecraft.world.World.NETHER ? 118 : world.getTopYInclusive() - 3;
+        int startY = Math.max(world.getBottomY() + 2, Math.min(maxY, approx.getY()));
+        for (int dy = 0; dy <= 24; dy++) {
+            int upY = Math.min(maxY, startY + dy);
+            BlockPos up = new BlockPos(approx.getX(), upY, approx.getZ());
+            if (RandomPortalManager.isSolidDryStand(world, up)) return up;
+            int downY = Math.max(world.getBottomY() + 1, startY - dy);
+            BlockPos down = new BlockPos(approx.getX(), downY, approx.getZ());
+            if (RandomPortalManager.isSolidDryStand(world, down)) return down;
+        }
+        return null;
+    }
 
-   private static boolean isAtPad(ServerPlayerEntity player, BlockPos padPos) {
-      return player.getBlockPos().equals(padPos) || player.getBlockPos().down().equals(padPos);
-   }
+    @Override
+    public void onServerTick(MinecraftServer server) {
+        domainManager.serverTick(server);
+        randomPortalManager.serverTick(server);
+    }
 
-   private boolean isSafe(ServerWorld world, BlockPos pos, ServerPlayerEntity player) {
-      BlockPos floorPos = pos.down();
-      if (world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)
-         && world.isInBuildLimit(floorPos)
-         && world.isInBuildLimit(pos)
-         && world.isInBuildLimit(pos.up())
-         && world.getWorldBorder().contains(pos)
-         && world.getWorldBorder().contains(pos.add(1, 0, 1))) {
-         BlockState floor = world.getBlockState(floorPos);
-         if (floor.getCollisionShape(world, floorPos).isEmpty() || !world.getFluidState(floorPos).isEmpty()) {
-            return false;
-         } else if (floor.isOf(Blocks.MAGMA_BLOCK)
-            || floor.isOf(Blocks.CAMPFIRE)
-            || floor.isOf(Blocks.SOUL_CAMPFIRE)
-            || floor.isOf(Blocks.CACTUS)
-            || floor.isOf(Blocks.FIRE)
-            || floor.isOf(Blocks.SOUL_FIRE)
-            || floor.isOf(Blocks.SWEET_BERRY_BUSH)
-            || floor.isOf(Blocks.WITHER_ROSE)
-            || floor.isOf(Blocks.POINTED_DRIPSTONE)) {
-            return false;
-         } else if (world.getBlockState(pos).getCollisionShape(world, pos).isEmpty()
-            && world.getBlockState(pos.up()).getCollisionShape(world, pos.up()).isEmpty()
-            && world.getFluidState(pos).isEmpty()
-            && world.getFluidState(pos.up()).isEmpty()) {
-            Vec3d destination = new Vec3d(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
-            return TargetingUtil.canFitAt(world, player, destination);
-         } else {
-            return false;
-         }
-      } else {
-         return false;
-      }
-   }
+    @Override
+    public void onAnyPlayerJoin(ServerPlayerEntity player) {
+        domainManager.onAnyPlayerJoin(player);
+    }
 
-   private void removePad(ServerPlayerEntity player, boolean restore) {
-      UUID uuid = player.getUuid();
-      BlockPos pos = this.padPositions.remove(uuid);
-      BlockState old = this.originalBlocks.remove(uuid);
-      RegistryKey<World> dimension = this.padWorlds.remove(uuid);
-      this.activePads.remove(uuid);
-      if (restore && pos != null && dimension != null && player.getEntityWorld().getServer() != null) {
-         ServerWorld world = player.getEntityWorld().getServer().getWorld(dimension);
-         if (world != null && world.getBlockState(pos).isOf(Blocks.END_PORTAL) && old != null) {
-            world.setBlockState(pos, old, 3);
-         }
-      }
-   }
+    @Override
+    public void onAnyPlayerDeath(ServerPlayerEntity player) {
+        domainManager.onAnyPlayerDeath(player);
+    }
 
-   public static boolean isCustomGatewayBlock(ServerWorld world, BlockPos pos) {
-      if (world == null || pos == null || world.getServer() == null) {
-         return false;
-      } else if (PowerManager.get(world.getServer()).getPowerInstance(PowerType.GAMBIT) instanceof TeleportGambitPower gambit) {
-         RegistryKey<World> dimension = world.getRegistryKey();
+    @Override
+    public void onAnyPlayerRespawn(ServerPlayerEntity newPlayer, ServerPlayerEntity oldPlayer) {
+        domainManager.onAnyPlayerRespawn(newPlayer);
+    }
 
-         for (Entry<UUID, BlockPos> entry : gambit.padPositions.entrySet()) {
-            if (pos.equals(entry.getValue()) && gambit.activePads.containsKey(entry.getKey()) && dimension.equals(gambit.padWorlds.get(entry.getKey()))) {
-               return true;
-            }
-         }
+    @Override
+    public void onDisconnect(ServerPlayerEntity player) {
+        activeGateways.remove(player.getUuid());
+    }
 
-         return false;
-      } else {
-         return false;
-      }
-   }
+    @Override
+    public void onRemove(ServerPlayerEntity player) {
+        activeGateways.remove(player.getUuid());
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server != null) domainManager.cancelOwnerSession(server, player.getUuid());
+    }
 
-   public static boolean isCustomGateway(ServerPlayerEntity player, BlockPos pos) {
-      return player != null && isCustomGatewayBlock(player.getEntityWorld(), pos);
-   }
+    @Override
+    public void onServerStopping(MinecraftServer server) {
+        domainManager.shutdown(server);
+        randomPortalManager.clearAll();
+        activeGateways.clear();
+    }
 
-   public static void shutdown(MinecraftServer server) {
-      if (server == null) {
-         return;
-      }
-      if (PowerManager.get(server).getPowerInstance(PowerType.GAMBIT) instanceof TeleportGambitPower gambit) {
-         for (UUID uuid : new ArrayList<>(gambit.padPositions.keySet())) {
-            BlockPos pos = gambit.padPositions.remove(uuid);
-            BlockState old = gambit.originalBlocks.remove(uuid);
-            RegistryKey<World> dimension = gambit.padWorlds.remove(uuid);
-            gambit.activePads.remove(uuid);
-            if (pos != null && dimension != null && old != null) {
-               ServerWorld world = server.getWorld(dimension);
-               if (world != null && world.getBlockState(pos).isOf(Blocks.END_PORTAL)) {
-                  world.setBlockState(pos, old, 3);
-               }
-            }
-         }
-         gambit.activePads.clear();
-         gambit.padPositions.clear();
-         gambit.originalBlocks.clear();
-         gambit.padWorlds.clear();
-         gambit.transferLockoutUntil.clear();
-      }
-   }
-
-   public static void playerDisconnected(ServerPlayerEntity player) {
-      TeleportGambitRandomPortalManager.cancel(player.getUuid());
-      TeleportGambitDomainManager.onPlayerDisconnect(player);
-      if (player.getEntityWorld().getServer() != null) {
-         if (PowerManager.get(player.getEntityWorld().getServer()).getPowerInstance(PowerType.GAMBIT) instanceof TeleportGambitPower gambit) {
-            if (gambit.activePads.containsKey(player.getUuid())) {
-               gambit.removePad(player, true);
-            }
-
-            gambit.transferLockoutUntil.remove(player.getUuid());
-         }
-      }
-   }
-
-   @Override
-   public void onRemove(ServerPlayerEntity player) {
-      TeleportGambitRandomPortalManager.cancel(player.getUuid());
-      TeleportGambitDomainManager.onPowerRemoved(player);
-      this.removePad(player, true);
-      this.gatewayCooldowns.remove(player.getUuid());
-   }
-
-   @Override
-   public void clearCooldowns(UUID playerId) {
-      this.gatewayCooldowns.remove(playerId);
-   }
-
-   @Override
-   public List<HudPill> hudPills(ServerPlayerEntity player, double energy) {
-      if (player.getEntityWorld().getServer() == null) return List.of();
-      YPConfig cfg = YPConfig.getInstance();
-      UUID id = player.getUuid();
-      int domainCd = PowerManager.get(player.getEntityWorld().getServer()).getTeleportGambitDomainCooldownTicks(id);
-      return List.of(
-         HudPill.ability(AbilityKey.PRIMARY, "Gateway", this.gatewayCooldowns.getOrDefault(id, 0), cfg.teleport_gambit_gateway_cooldown_ticks, energy >= cfg.energy_cost_primary),
-         HudPill.ability(AbilityKey.SECONDARY, "Domain", domainCd, cfg.teleport_gambit_domain_cooldown_ticks, energy >= cfg.energy_cost_secondary)
-      );
-   }
+    @Override
+    public void onServerStopped(MinecraftServer server) {
+        randomPortalManager.clearAll();
+        activeGateways.clear();
+    }
 }
