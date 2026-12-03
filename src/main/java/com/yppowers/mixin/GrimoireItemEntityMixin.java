@@ -24,8 +24,8 @@ public abstract class GrimoireItemEntityMixin {
         if (this.itemAge > 100) this.itemAge = 100;
 
         ItemEntity self = (ItemEntity) (Object) this;
-        if (self.getEntityWorld() instanceof ServerWorld world && self.getY() < world.getBottomY() + 2) {
-            if (world.getServer() != null) {
+        if (self.getEntityWorld() instanceof ServerWorld world && self.getY() < world.getBottomY() - 16) {
+            if (world.getServer() != null && ArtifactSpawnSystem.isCurrentGeneration(world.getServer(), stack)) {
                 ArtifactSpawnSystem.scheduleRespawn(world.getServer(), ArtifactSpawnSystem.isGrimoire(stack));
             }
             self.discard();

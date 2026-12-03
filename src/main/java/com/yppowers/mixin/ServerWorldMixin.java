@@ -29,7 +29,7 @@ public abstract class ServerWorldMixin {
 
     @Inject(method = "tickEntity", at = @At("HEAD"), cancellable = true)
     private void yppowers$freezeEntityTick(Entity entity, CallbackInfo ci) {
-        if (FreezeSystem.isFrozen(entity)) {
+        if (!(entity instanceof net.minecraft.server.network.ServerPlayerEntity) && FreezeSystem.isFrozen(entity)) {
             ci.cancel();
         }
     }

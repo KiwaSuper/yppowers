@@ -181,6 +181,9 @@ public final class YPPowersMod implements ModInitializer {
             MinecraftServer server = newPlayer.getEntityWorld().getServer();
             if (server == null) return;
             GlobalHealthSystem.apply(newPlayer);
+            if (!alive) {
+                newPlayer.setHealth(newPlayer.getMaxHealth());
+            }
             Power power = PlayerDataStore.get(server).getPower(newPlayer);
             if (power != null) power.onRespawn(newPlayer, oldPlayer);
             for (Power p : PowerRegistry.all()) p.onAnyPlayerRespawn(newPlayer, oldPlayer);

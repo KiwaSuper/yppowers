@@ -60,6 +60,7 @@ public final class BootsOfTheSkyPower extends Power {
         boolean active;
         double chargeTicks;
         int upkeepClock;
+        int activeTicks;
         FlightState(int maxCharge) { this.chargeTicks = maxCharge; }
     }
 
@@ -123,6 +124,12 @@ public final class BootsOfTheSkyPower extends Power {
     public boolean supportsSlot(ServerPlayerEntity player, AbilitySlot slot) {
         return slot == AbilitySlot.PRIMARY || slot == AbilitySlot.DOUBLE_JUMP
                 || slot == AbilitySlot.PRIMARY_ALT || slot == AbilitySlot.ULTIMATE;
+    }
+
+    @Override
+    public boolean isCancelOrDeactivateAction(ServerPlayerEntity player, AbilitySlot slot) {
+        return (slot == AbilitySlot.PRIMARY || slot == AbilitySlot.DOUBLE_JUMP)
+                && flightState(player.getUuid()).active;
     }
 
     @Override
@@ -193,6 +200,7 @@ public final class BootsOfTheSkyPower extends Power {
         }
         f.active = true;
         f.upkeepClock = 0;
+        f.activeTicks = 0;
         FlightSystem.grant(player, FlightSystem.Source.BOOTS_OF_THE_SKY);
         if (!player.isCreative() && !player.isSpectator()) {
             player.getAbilities().flying = true;
@@ -222,7 +230,11 @@ public final class BootsOfTheSkyPower extends Power {
         boolean next = !isFeatherFallingEnabled(player);
         setFeatherFallingEnabled(player, next);
         ItemStack boots = ensureBoots(player);
-        applyBootsEnchants(player, boots, next);
+        if (boots.isEmpty()) {
+            player.sendMessage(Text.literal("Inventory full — could not issue Boots of the Sky (Feather Falling "
+                    + (next ? "ON" : "OFF") + ").").formatted(Formatting.YELLOW), true);
+            return;
+        }
         player.sendMessage(Text.literal("Boots Feather Falling IV: " + (next ? "ON" : "OFF"))
                 .formatted(next ? Formatting.GREEN : Formatting.YELLOW), true);
     }
@@ -306,12 +318,17 @@ public final class BootsOfTheSkyPower extends Power {
         int maxCharge = cfg.flightDurationTicks;
 
         if (f.active) {
+            f.activeTicks++;
             if (!isWearingMarkedBoots(player)) {
                 stopFlight(player, true, "Flight ended (boots unequipped).");
                 return;
             }
             if (!player.isCreative() && !player.isSpectator() && !player.getAbilities().allowFlying) {
                 stopFlight(player, true, "Flight cancelled.");
+                return;
+            }
+            if (f.activeTicks >= 5 && player.isOnGround() && !player.getAbilities().flying) {
+                stopFlight(player, false, "Flight: OFF");
                 return;
             }
             if (player.getAbilities().flying) {
@@ -411,12 +428,15 @@ public final class BootsOfTheSkyPower extends Power {
             applyBootsEnchants(player, boots, ff);
             return boots;
         });
-        applyBootsEnchants(player, stack, ff);
-        player.currentScreenHandler.sendContentUpdates();
+        if (!stack.isEmpty()) {
+            applyBootsEnchants(player, stack, ff);
+            player.currentScreenHandler.sendContentUpdates();
+        }
         return stack;
     }
 
     private static void applyBootsEnchants(ServerPlayerEntity player, ItemStack boots, boolean featherFalling) {
+        if (boots.isEmpty()) return;
         boots.set(DataComponentTypes.UNBREAKABLE, Unit.INSTANCE);
         var reg = player.getRegistryManager().getOrThrow(RegistryKeys.ENCHANTMENT);
         boots.set(DataComponentTypes.ENCHANTMENTS, ItemEnchantmentsComponent.DEFAULT);

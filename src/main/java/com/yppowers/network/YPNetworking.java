@@ -68,9 +68,12 @@ public final class YPNetworking {
         @Override public Id<? extends CustomPayload> getId() { return ID; }
     }
 
-    public record PoseidonConfirmPayload() implements CustomPayload {
+    public record PoseidonConfirmPayload(boolean confirmed) implements CustomPayload {
         public static final Id<PoseidonConfirmPayload> ID = new Id<>(Identifier.of(YPPowersMod.MOD_ID, "poseidon_confirm"));
-        public static final PacketCodec<RegistryByteBuf, PoseidonConfirmPayload> CODEC = PacketCodec.unit(new PoseidonConfirmPayload());
+        public static final PacketCodec<RegistryByteBuf, PoseidonConfirmPayload> CODEC = PacketCodec.of(
+                (p, buf) -> buf.writeBoolean(p.confirmed()),
+                buf -> new PoseidonConfirmPayload(buf.readBoolean())
+        );
         @Override public Id<? extends CustomPayload> getId() { return ID; }
     }
 
@@ -267,7 +270,12 @@ public final class YPNetworking {
         ServerPlayNetworking.registerGlobalReceiver(PoseidonConfirmPayload.ID, (payload, context) ->
                 context.server().execute(() -> {
                     ServerPlayerEntity p = context.player();
-                    if (p == null || !p.isAlive() || p.isRemoved() || p.isSpectator()) return;
+                    if (p == null || p.isRemoved()) return;
+                    if (!payload.confirmed()) {
+                        AwakeningSystem.clearPendingConfirmation(p.getUuid());
+                        return;
+                    }
+                    if (!p.isAlive() || p.isSpectator()) return;
                     if (GraceSystem.blockAbility(p) || GrimoireSystem.isSkillsetActive(p)) return;
                     if (EnergySystem.get(context.server()).isBleeding(p.getUuid())) return;
                     AwakeningSystem.confirmDestructiveAction(p);
@@ -294,6 +302,7 @@ public final class YPNetworking {
 
     private static void handleAbilityTrigger(ServerPlayerEntity player, AbilitySlot slot) {
         if (player == null || !player.isAlive() || player.isRemoved() || player.isSpectator()) return;
+        if (com.yppowers.system.FreezeSystem.isFrozen(player)) return;
         MinecraftServer server = player.getEntityWorld().getServer();
         if (server == null) return;
 
@@ -314,17 +323,12 @@ public final class YPNetworking {
             return;
         }
 
-        // Grimoire skillset lockout & Beam / Flight routing
+        // Grimoire skillset lockout & Beam routing (2xSpace flight is handled natively by vanilla allowFlying)
         if (GrimoireSystem.isSkillsetActive(player)) {
+            if (slot == AbilitySlot.DOUBLE_JUMP) return;
             if (slot == AbilitySlot.PRIMARY || slot == AbilitySlot.PRIMARY_ALT) {
                 GrimoireSystem.toggleBeam(player);
                 syncHud(player);
-            } else if (slot == AbilitySlot.DOUBLE_JUMP) {
-                if (FlightSystem.hasSource(player.getUuid(), FlightSystem.Source.GRIMOIRE_OF_LIGHT)) {
-                    boolean flying = !player.getAbilities().flying;
-                    player.getAbilities().flying = flying;
-                    player.sendAbilitiesUpdate();
-                }
             } else {
                 player.sendMessage(Text.literal("Grimoire Mode active (Shift+V to exit).").formatted(Formatting.YELLOW), true);
             }
@@ -336,18 +340,9 @@ public final class YPNetworking {
 
         // Route Awakening trigger cleanly unless this power handles Shift+V directly (e.g. Ice Heat Blast, Kitsune Transform)
         if (slot == AbilitySlot.AWAKENING && !power.supportsSlot(player, AbilitySlot.AWAKENING)) {
-            if (power.hasActiveAwakening()) {
-                AwakeningSystem.activate(player);
-                syncHud(player);
-                return;
-            }
-            if (power.supportsSlot(player, AbilitySlot.ULTIMATE)) {
-                slot = AbilitySlot.ULTIMATE;
-            } else {
-                AwakeningSystem.activate(player);
-                syncHud(player);
-                return;
-            }
+            AwakeningSystem.activate(player);
+            syncHud(player);
+            return;
         }
 
         // Smart Sneak Fallback so crouching in PvP never swallows an ability without a Shift variant
@@ -387,7 +382,8 @@ public final class YPNetworking {
             } else if (EnergySystem.get(server).isBleeding(player.getUuid())) {
                 boolean turningOffToggle = power.hudAbilities(player).stream()
                         .anyMatch(spec -> spec.slot() == targetSlot && spec.isToggle() && power.isToggleActive(player, targetSlot));
-                if (!turningOffToggle) {
+                boolean isCancel = power.isCancelOrDeactivateAction(player, targetSlot);
+                if (!turningOffToggle && !isCancel) {
                     player.sendMessage(Text.literal("You are Bleeding. Abilities are disabled until the effect ends.")
                             .formatted(Formatting.RED), true);
                     return;
@@ -425,6 +421,7 @@ public final class YPNetworking {
         int maxCombatTicks = YPConfig.get().combat.durationTicks();
         boolean grimoireActive = GrimoireSystem.isSkillsetActive(player);
         boolean awakened = powerId != null && AwakeningSystem.isAwakened(server, player.getUuid(), powerId);
+        boolean hasActiveAwakening = power != null && (power.hasActiveAwakening() || power.supportsSlot(player, AbilitySlot.AWAKENING));
         int awakeCd = power == null ? 0 : cooldowns.getRemaining(player.getUuid(), power.awakeningCooldownKey());
         int awakeMaxCd = power == null ? 0 : cooldowns.getMaxDuration(player.getUuid(), power.awakeningCooldownKey());
         String ritualSummary = powerId == null ? "" : RitualSystem.progressSummary(server, player.getUuid(), powerId);
@@ -438,7 +435,7 @@ public final class YPNetworking {
                     AbilitySlot.PRIMARY.wireId(), "Light Beam", 0, 0, true, GrimoireSystem.isBeamActive(player.getUuid()), true));
             entries.add(new HudSnapshot.SlotEntry(
                     AbilitySlot.DOUBLE_JUMP.wireId(), "Flight", 0, 0, true,
-                    FlightSystem.hasSource(player.getUuid(), FlightSystem.Source.GRIMOIRE_OF_LIGHT), true));
+                    player.getAbilities().flying, true));
             entries.add(new HudSnapshot.SlotEntry(
                     AbilitySlot.AWAKENING.wireId(), "Exit Grimoire", 0, 0, false, false, true));
         } else if (power != null) {
@@ -470,6 +467,7 @@ public final class YPNetworking {
                 combatTicks,
                 maxCombatTicks,
                 awakened,
+                hasActiveAwakening,
                 awakeCd,
                 awakeMaxCd,
                 grimoireActive,

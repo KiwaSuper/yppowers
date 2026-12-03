@@ -69,15 +69,16 @@ public final class GrimoireSystem {
         ArtifactStore store = ArtifactStore.get(player.getEntityWorld().getServer());
         boolean next = !store.isGrimoireSkillsetEnabled(player.getUuid());
         store.setGrimoireSkillsetEnabled(player.getUuid(), next);
+        var server = player.getEntityWorld().getServer();
+        var power = com.yppowers.core.PlayerDataStore.get(server).getPower(player);
         if (next) {
-            // Cleanly end active power forms/flight so players cannot freeze active buffs/flight indefinitely
-            var server = player.getEntityWorld().getServer();
-            var power = com.yppowers.core.PlayerDataStore.get(server).getPower(player);
-            if (power != null) power.onDisconnect(player);
+            // Cleanly suspend active power forms/modifiers/flight without stripping soulbound items
+            if (power != null) power.onGrimoireSuspend(player);
             FlightSystem.revokeAll(player);
         } else {
             stopBeam(player);
             FlightSystem.revoke(player, FlightSystem.Source.GRIMOIRE_OF_LIGHT);
+            if (power != null) power.onGrimoireResume(player);
         }
         player.sendMessage(Text.literal("Grimoire of Light Mode: " + (next ? "ACTIVE (G = Beam, 2xSpace = Flight, Shift+V = Exit)" : "OFF"))
                 .formatted(next ? Formatting.YELLOW : Formatting.GRAY), true);

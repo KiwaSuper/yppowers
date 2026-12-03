@@ -18,6 +18,7 @@ public abstract class ServerPlayerInteractionManagerMixin {
 
     @Inject(method = "tryBreakBlock", at = @At("HEAD"), cancellable = true)
     private void yppowers$protectTemporaryBlocks(BlockPos pos, CallbackInfoReturnable<Boolean> cir) {
+        if (player.isCreative()) return;
         if (player.getEntityWorld() instanceof ServerWorld world
                 && (TempBlockSystem.isPlayerBreakBlocked(world, pos)
                 || !com.yppowers.power.timewarper.TimeDomainManager.mayModifyBlock(world, pos))) {

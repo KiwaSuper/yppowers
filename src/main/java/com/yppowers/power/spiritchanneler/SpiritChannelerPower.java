@@ -125,6 +125,7 @@ public final class SpiritChannelerPower extends Power {
         MinecraftServer server = player.getEntityWorld().getServer();
         if (server == null) return false;
         CooldownSystem cds = CooldownSystem.get(server);
+        boolean testMode = TestModeSystem.isEnabled(player.getUuid());
         return switch (slot) {
             case PRIMARY -> {
                 if (!cds.checkReady(player, CD_SUMMON, "Spirit Summon")) yield false;
@@ -139,9 +140,9 @@ public final class SpiritChannelerPower extends Power {
                 }
                 yield true;
             }
-            case SECONDARY -> cds.checkReady(player, CD_STEP, "Shadow Step");
+            case SECONDARY -> cds.checkReady(player, CD_STEP, "Shadow Step") && findShadowStepDest(player) != null;
             case ULTIMATE -> {
-                if (EnergySystem.get(server).isBleeding(player.getUuid())) {
+                if (!testMode && EnergySystem.get(server).isBleeding(player.getUuid())) {
                     player.sendMessage(Text.literal("You are Bleeding. Abilities are disabled.").formatted(Formatting.RED), true);
                     yield false;
                 }
@@ -239,8 +240,8 @@ public final class SpiritChannelerPower extends Power {
         VfxSystem.playSound(world, mob.getEntityPos(), SoundEvents.PARTICLE_SOUL_ESCAPE.value(), SoundCategory.PLAYERS, 1.0f, 1.0f);
     }
 
-    private void shadowStep(ServerPlayerEntity player) {
-        if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+    private static BlockPos findShadowStepDest(ServerPlayerEntity player) {
+        if (!(player.getEntityWorld() instanceof ServerWorld world)) return null;
         PowerConfigs.SpiritChanneler cfg = YPConfig.get().powers.spiritChanneler;
         Vec3d look = CombatUtil.safeLook(player);
         HitResult hit = player.raycast(cfg.shadowStepRange, 0.0f, false);
@@ -265,8 +266,15 @@ public final class SpiritChannelerPower extends Power {
         }
         if (safe == null) {
             player.sendMessage(Text.literal("Shadow Step obstructed — no safe landing spot.").formatted(Formatting.YELLOW), true);
-            return;
         }
+        return safe;
+    }
+
+    private void shadowStep(ServerPlayerEntity player) {
+        if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+        PowerConfigs.SpiritChanneler cfg = YPConfig.get().powers.spiritChanneler;
+        BlockPos safe = findShadowStepDest(player);
+        if (safe == null) return;
 
         VfxSystem.burst(world, "soul", ParticleTypes.LARGE_SMOKE, player.getEntityPos().add(0, 1.0, 0), 16, 0.4, 0.05);
         player.requestTeleport(safe.getX() + 0.5, safe.getY(), safe.getZ() + 0.5);
@@ -331,19 +339,24 @@ public final class SpiritChannelerPower extends Power {
     }
 
     @Override
-    public void onPlayerTick(ServerPlayerEntity player) {
-        MinecraftServer server = player.getEntityWorld().getServer();
+    public void onServerTick(MinecraftServer server) {
         if (server == null || server.getTicks() % 20 != 0) return;
         PowerConfigs.SpiritChanneler cfg = YPConfig.get().powers.spiritChanneler;
-        for (MobEntity shadow : SummonSystem.getOwnedMobs(server, player.getUuid(), CAT_SHADOW)) {
-            if (!(shadow.getEntityWorld() instanceof ServerWorld world)) continue;
-            VfxSystem.burst(world, ParticleTypes.SMOKE, shadow.getEntityPos().add(0, 1.0, 0), 6, 0.35, 0.02);
-            VfxSystem.playSound(world, shadow.getEntityPos(), SoundEvents.ENTITY_WARDEN_HEARTBEAT, SoundCategory.HOSTILE, 0.8f, 0.8f);
-            if (!GraceSystem.isActive(server) && cfg.restlessShadowsDarknessRadius > 0.0) {
-                Box box = shadow.getBoundingBox().expand(cfg.restlessShadowsDarknessRadius);
-                for (ServerPlayerEntity sp : world.getEntitiesByClass(ServerPlayerEntity.class, box,
-                        p -> !p.isSpectator() && (SummonSystem.isRogue(shadow) || CombatUtil.canHarm(player, p)))) {
-                    sp.addStatusEffect(new StatusEffectInstance(StatusEffects.DARKNESS, cfg.restlessShadowsDarknessTicks, 0, false, false));
+        for (ServerWorld world : server.getWorlds()) {
+            for (var entity : world.iterateEntities()) {
+                if (!(entity instanceof MobEntity shadow) || !shadow.isAlive()) continue;
+                if (!SummonSystem.hasCategory(shadow, CAT_SHADOW)) continue;
+                VfxSystem.burst(world, ParticleTypes.SMOKE, shadow.getEntityPos().add(0, 1.0, 0), 6, 0.35, 0.02);
+                VfxSystem.playSound(world, shadow.getEntityPos(), SoundEvents.ENTITY_WARDEN_HEARTBEAT, SoundCategory.HOSTILE, 0.8f, 0.8f);
+                if (!GraceSystem.isActive(server) && cfg.restlessShadowsDarknessRadius > 0.0) {
+                    UUID ownerId = SummonSystem.getOwnerUuid(shadow);
+                    ServerPlayerEntity owner = ownerId == null ? null : server.getPlayerManager().getPlayer(ownerId);
+                    boolean rogue = SummonSystem.isRogue(shadow);
+                    Box box = shadow.getBoundingBox().expand(cfg.restlessShadowsDarknessRadius);
+                    for (ServerPlayerEntity sp : world.getEntitiesByClass(ServerPlayerEntity.class, box,
+                            p -> !p.isSpectator() && (rogue || owner == null || CombatUtil.canHarm(owner, p)))) {
+                        sp.addStatusEffect(new StatusEffectInstance(StatusEffects.DARKNESS, cfg.restlessShadowsDarknessTicks, 0, false, false));
+                    }
                 }
             }
         }

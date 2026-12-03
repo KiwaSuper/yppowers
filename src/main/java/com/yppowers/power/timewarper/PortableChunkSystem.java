@@ -154,8 +154,42 @@ public final class PortableChunkSystem extends PersistentState {
         if (!state.getFluidState().isEmpty()) return false; // Never capture water/lava (prevents Nether water)
         if (isForbiddenBlock(state.getBlock())) return false;
         if (state.hasBlockEntity()) return false; // Strip all container/block-entity blocks to prevent dupes
+        if (TempBlockSystem.isPlayerBreakBlocked(world, pos)) return false;
         if (TempBlockSystem.isProtectedBlock(world, pos, state)) return false;
         return TimeDomainManager.mayModifyBlock(world, pos);
+    }
+
+    public static boolean canCaptureOrSwap(ServerPlayerEntity player) {
+        if (player == null || !(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return false;
+        PortableChunkSystem store = get(world.getServer());
+        Replica existing = store.replicas.get(player.getUuid());
+        BlockPos origin = player.getBlockPos();
+        if (existing != null && !existing.blocks().isEmpty()) {
+            for (StoredBlock sb : existing.blocks()) {
+                BlockPos target = origin.add(sb.dx(), sb.dy(), sb.dz());
+                if (!TimeDomainManager.mayModifyBlock(world, target)) continue;
+                BlockState current = world.getBlockState(target);
+                if (!current.isAir() && !isCopyable(world, target, current)) continue;
+                if (isForbiddenBlockId(sb.blockId())) continue;
+                Identifier blockId = Identifier.tryParse(sb.blockId());
+                if (blockId == null || !Registries.BLOCK.containsId(blockId)) continue;
+                if (!isForbiddenBlock(Registries.BLOCK.get(blockId))) return true;
+            }
+            player.sendMessage(Text.literal("Cannot swap Portable Chunk here (all target positions are protected).").formatted(Formatting.RED), true);
+            return false;
+        }
+        int halfW = Math.max(2, Math.min(8, YPConfig.get().awakenings.portableChunkMaxWidth / 2));
+        int height = Math.max(4, Math.min(32, YPConfig.get().awakenings.portableChunkMaxHeight));
+        for (int dx = -halfW; dx <= halfW; dx++) {
+            for (int dz = -halfW; dz <= halfW; dz++) {
+                for (int dy = -2; dy < height - 2; dy++) {
+                    BlockPos pos = origin.add(dx, dy, dz);
+                    if (isCopyable(world, pos, world.getBlockState(pos))) return true;
+                }
+            }
+        }
+        player.sendMessage(Text.literal("No copyable terrain blocks found around you.").formatted(Formatting.YELLOW), true);
+        return false;
     }
 
     public static boolean captureChunkReplica(ServerPlayerEntity player) {
@@ -173,7 +207,7 @@ public final class PortableChunkSystem extends PersistentState {
         }
 
         int halfW = Math.max(2, Math.min(8, YPConfig.get().awakenings.portableChunkMaxWidth / 2));
-        int height = Math.max(4, Math.min(24, YPConfig.get().awakenings.portableChunkMaxHeight));
+        int height = Math.max(4, Math.min(32, YPConfig.get().awakenings.portableChunkMaxHeight));
         BlockPos origin = player.getBlockPos();
 
         List<StoredBlock> captured = new ArrayList<>();
@@ -235,9 +269,15 @@ public final class PortableChunkSystem extends PersistentState {
 
         for (StoredBlock sb : existing.blocks()) {
             BlockPos target = origin.add(sb.dx(), sb.dy(), sb.dz());
-            if (!TimeDomainManager.mayModifyBlock(world, target)) continue;
+            if (!TimeDomainManager.mayModifyBlock(world, target)) {
+                nextStored.add(sb);
+                continue;
+            }
             BlockState current = world.getBlockState(target);
-            if (!current.isAir() && !isCopyable(world, target, current)) continue;
+            if (!current.isAir() && !isCopyable(world, target, current)) {
+                nextStored.add(sb);
+                continue;
+            }
 
             if (isForbiddenBlockId(sb.blockId())) continue;
             Identifier blockId = Identifier.tryParse(sb.blockId());

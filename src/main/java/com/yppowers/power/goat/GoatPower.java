@@ -229,6 +229,21 @@ public final class GoatPower extends Power {
         sprintTicks.remove(player.getUuid());
         sprintResetDelay.remove(player.getUuid());
         trackedJumpAirborne.remove(player.getUuid());
+        clearPassiveAttributes(player);
+    }
+
+    @Override
+    public void onGrimoireSuspend(ServerPlayerEntity player) {
+        onDisconnect(player);
+        StatusEffectInstance jb = player.getStatusEffect(StatusEffects.JUMP_BOOST);
+        if (jb != null && jb.getDuration() <= 45) {
+            player.removeStatusEffect(StatusEffects.JUMP_BOOST);
+        }
+    }
+
+    @Override
+    public void onGrimoireResume(ServerPlayerEntity player) {
+        onJoin(player);
     }
 
     @Override
@@ -325,8 +340,20 @@ public final class GoatPower extends Power {
             trackedJumpAirborne.remove(uuid);
         }
 
-        // Overdrive tick
         int od = overdriveTicks.getOrDefault(uuid, 0);
+        if (GraceSystem.isActive(server)) {
+            if (od > 0) {
+                endOverdrive(player, false);
+                player.sendMessage(Text.literal("GOAT Overdrive ended because Grace began.").formatted(Formatting.YELLOW), true);
+            }
+            ramTicks.remove(uuid);
+            removeModifier(player, EntityAttributes.MOVEMENT_SPEED, MOD_SPRINT);
+            sprintTicks.remove(uuid);
+            sprintResetDelay.remove(uuid);
+            return;
+        }
+
+        // Overdrive tick
         if (od > 0) {
             if (GraceSystem.isActive(server)) {
                 endOverdrive(player, false);
@@ -423,7 +450,9 @@ public final class GoatPower extends Power {
         double bonus = Math.max(0.0, targetMult - 1.0);
         setModifier(player, EntityAttributes.MOVEMENT_SPEED, MOD_SPRINT, bonus, EntityAttributeModifier.Operation.ADD_MULTIPLIED_BASE);
 
-        if (ramp >= cfg.sprintAccelerationTicks && player.getVelocity().horizontalLengthSquared() > 0.04
+        if (cfg.sprintParticlesEnabled
+                && ramp >= cfg.sprintAccelerationTicks
+                && player.getVelocity().horizontalLengthSquared() > 0.04
                 && player.getEntityWorld() instanceof ServerWorld world
                 && world.getServer() != null && world.getServer().getTicks() % 3 == 0) {
             Vec3d wakePos = player.getEntityPos().subtract(player.getVelocity().normalize().multiply(0.4)).add(0, 0.2, 0);

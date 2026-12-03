@@ -284,6 +284,7 @@ public final class FalloutWarriorPower extends Power {
     public void onPlayerTick(ServerPlayerEntity player) {
         MinecraftServer server = player.getEntityWorld().getServer();
         if (server == null || !(player.getEntityWorld() instanceof ServerWorld world)) return;
+        if (com.yppowers.system.GraceSystem.isActive(server)) return;
         PowerConfigs.FalloutWarrior cfg = YPConfig.get().powers.falloutWarrior;
 
         // Rad Healer periodic owner heal

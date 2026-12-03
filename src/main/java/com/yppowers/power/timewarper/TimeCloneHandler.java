@@ -33,16 +33,31 @@ import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 import net.minecraft.util.math.Box;
 
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /** Handles Time Shard drops/pickups, Golden Time Shards, and Time Clone / Elite Clone lifecycle. */
 public final class TimeCloneHandler {
+    private static final class TrackedShard {
+        final ServerWorld world;
+        int ticksRemaining;
+
+        TrackedShard(ServerWorld world, int ticksRemaining) {
+            this.world = world;
+            this.ticksRemaining = ticksRemaining;
+        }
+    }
+
     public static final String CLONE_OWNER_TAG_PREFIX = "yppowers_time_clone_owner_";
     public static final String CLONE_ELITE_TAG = "yppowers_time_clone_elite";
     private static final String CAT_CLONE = "time_warper_clone";
     private static final String NBT_SHARDS = "TimeShards";
     private static final String NBT_STORED_CLONES = "StoredClones";
+
+    private final Map<UUID, TrackedShard> trackedShards = new HashMap<>();
     private static final String ITEM_TIME_SHARD = "YPTimeShard";
     private static final String ITEM_GOLDEN_SHARD = "YPGoldenTimeShard";
 
@@ -85,6 +100,7 @@ public final class TimeCloneHandler {
             ItemEntity drop = new ItemEntity(world, victim.getX(), victim.getY() + 0.5, victim.getZ(), golden);
             drop.setPickupDelay(Integer.MAX_VALUE);
             world.spawnEntity(drop);
+            trackedShards.put(drop.getUuid(), new TrackedShard(world, cfg.timeShardLifetimeTicks));
             return;
         }
         if (world.random.nextDouble() < cfg.timeShardDropChance) {
@@ -94,7 +110,30 @@ public final class TimeCloneHandler {
             ItemEntity drop = new ItemEntity(world, victim.getX(), victim.getY() + 0.5, victim.getZ(), shard);
             drop.setPickupDelay(Integer.MAX_VALUE);
             world.spawnEntity(drop);
+            trackedShards.put(drop.getUuid(), new TrackedShard(world, cfg.timeShardLifetimeTicks));
         }
+    }
+
+    void serverTick(MinecraftServer server) {
+        if (trackedShards.isEmpty()) return;
+        Iterator<Map.Entry<UUID, TrackedShard>> it = trackedShards.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<UUID, TrackedShard> entry = it.next();
+            TrackedShard ts = entry.getValue();
+            var e = ts.world.getEntity(entry.getKey());
+            if (!(e instanceof ItemEntity item) || !item.isAlive()) {
+                it.remove();
+                continue;
+            }
+            if (--ts.ticksRemaining <= 0) {
+                item.discard();
+                it.remove();
+            }
+        }
+    }
+
+    void clearTrackedShards() {
+        trackedShards.clear();
     }
 
     void collectNearbyShards(ServerPlayerEntity player) {

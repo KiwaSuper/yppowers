@@ -17,6 +17,7 @@ public record HudSnapshot(
         int combatTicks,
         int maxCombatTicks,
         boolean awakeningUnlocked,
+        boolean hasActiveAwakening,
         int awakeningCooldownTicks,
         int awakeningMaxCooldownTicks,
         boolean grimoireSkillsetActive,
@@ -34,7 +35,7 @@ public record HudSnapshot(
     ) {}
 
     public static HudSnapshot empty() {
-        return new HudSnapshot("", "", 100.0, 100.0, 0, false, 0, 0, 600, false, 0, 0, false, "", List.of());
+        return new HudSnapshot("", "", 100.0, 100.0, 0, false, 0, 0, 600, false, false, 0, 0, false, "", List.of());
     }
 
     public static void write(HudSnapshot s, RegistryByteBuf buf) {
@@ -48,6 +49,7 @@ public record HudSnapshot(
         buf.writeVarInt(s.combatTicks());
         buf.writeVarInt(s.maxCombatTicks());
         buf.writeBoolean(s.awakeningUnlocked());
+        buf.writeBoolean(s.hasActiveAwakening());
         buf.writeVarInt(s.awakeningCooldownTicks());
         buf.writeVarInt(s.awakeningMaxCooldownTicks());
         buf.writeBoolean(s.grimoireSkillsetActive());
@@ -75,6 +77,7 @@ public record HudSnapshot(
         int combatTicks = buf.readVarInt();
         int maxCombatTicks = buf.readVarInt();
         boolean awakeningUnlocked = buf.readBoolean();
+        boolean hasActiveAwakening = buf.readBoolean();
         int awakeningCooldownTicks = buf.readVarInt();
         int awakeningMaxCooldownTicks = buf.readVarInt();
         boolean grimoireSkillsetActive = buf.readBoolean();
@@ -94,7 +97,7 @@ public record HudSnapshot(
         }
         return new HudSnapshot(
                 powerId, statusChip, energy, maxEnergy, bleedingTicks, graceActive, lockoutTicks,
-                combatTicks, maxCombatTicks, awakeningUnlocked, awakeningCooldownTicks,
+                combatTicks, maxCombatTicks, awakeningUnlocked, hasActiveAwakening, awakeningCooldownTicks,
                 awakeningMaxCooldownTicks, grimoireSkillsetActive, ritualSummary, slots
         );
     }

@@ -177,6 +177,11 @@ public final class ShadowArcherPower extends Power {
     }
 
     @Override
+    public boolean isCancelOrDeactivateAction(ServerPlayerEntity player, AbilitySlot slot) {
+        return slot == AbilitySlot.PRIMARY_ALT && ACTIVE_MORPHS.containsKey(player.getUuid());
+    }
+
+    @Override
     public boolean canActivate(ServerPlayerEntity player, AbilitySlot slot) {
         MinecraftServer server = player.getEntityWorld().getServer();
         if (server == null) return false;
@@ -187,8 +192,9 @@ public final class ShadowArcherPower extends Power {
             case PRIMARY_ALT -> true;
             case SECONDARY -> morphed
                     ? cds.checkReady(player, CD_MORPH_SECONDARY, "Morph Secondary")
-                    : cds.checkReady(player, CD_ARROW_SWAP, "Arrow Swap");
-            case SECONDARY_ALT -> !morphed || cds.checkReady(player, CD_ARROW_SWAP, "Arrow Swap");
+                    : (cds.checkReady(player, CD_ARROW_SWAP, "Arrow Swap") && arrowHandler.canSwapWithLatestArrow(player));
+            case SECONDARY_ALT -> !morphed
+                    || (cds.checkReady(player, CD_ARROW_SWAP, "Arrow Swap") && arrowHandler.canSwapWithLatestArrow(player));
             case ULTIMATE -> true;
             default -> false;
         };
@@ -317,7 +323,28 @@ public final class ShadowArcherPower extends Power {
         if (primary) {
             switch (id) {
                 case "minecraft:blaze", "minecraft:ghast" -> {
-                    FireballEntity fb = new FireballEntity(world, player, look.multiply(0.1), id.equals("minecraft:ghast") ? 2 : 1);
+                    boolean isGhast = id.equals("minecraft:ghast");
+                    FireballEntity fb = new FireballEntity(world, player, look.multiply(0.1), 0) {
+                        @Override
+                        protected void onEntityHit(net.minecraft.util.hit.EntityHitResult entityHitResult) {
+                            if (this.getEntityWorld() instanceof ServerWorld sw) {
+                                detonateMorphFireball(sw, this, entityHitResult.getEntity(), isGhast);
+                            }
+                        }
+
+                        @Override
+                        protected void onCollision(HitResult hitResult) {
+                            if (!(this.getEntityWorld() instanceof ServerWorld sw)) {
+                                super.onCollision(hitResult);
+                                return;
+                            }
+                            if (hitResult.getType() == HitResult.Type.ENTITY) {
+                                onEntityHit((net.minecraft.util.hit.EntityHitResult) hitResult);
+                                return;
+                            }
+                            detonateMorphFireball(sw, this, null, isGhast);
+                        }
+                    };
                     fb.setPosition(player.getEyePos().add(look.multiply(1.4)));
                     fb.setVelocity(look.multiply(1.7));
                     world.spawnEntity(fb);
@@ -455,15 +482,49 @@ public final class ShadowArcherPower extends Power {
         YPNetworking.sendMorphCatalog(player, getKilledMobs(player));
     }
 
+    private static void detonateMorphFireball(ServerWorld world, FireballEntity fb, Entity directHit, boolean isGhast) {
+        if (fb.isRemoved()) return;
+        if (world.getServer() == null || com.yppowers.system.GraceSystem.isActive(world.getServer())
+                || !(fb.getOwner() instanceof ServerPlayerEntity sp) || !sp.isAlive()) {
+            fb.discard();
+            return;
+        }
+        Vec3d pos = fb.getEntityPos();
+        float directDmg = isGhast ? 9.0f : 6.0f;
+        float splashDmg = isGhast ? 6.0f : 3.5f;
+        double radius = isGhast ? 3.5 : 2.2;
+        if (directHit instanceof LivingEntity living && CombatUtil.canHarm(sp, living)) {
+            living.damage(world, world.getDamageSources().indirectMagic(fb, sp), directDmg);
+            living.setOnFireFor(4);
+        }
+        Box area = fb.getBoundingBox().expand(radius);
+        for (LivingEntity t : world.getEntitiesByClass(LivingEntity.class, area, LivingEntity::isAlive)) {
+            if (t == directHit || !CombatUtil.canHarm(sp, t)) continue;
+            if (t.getEntityPos().distanceTo(pos) > radius) continue;
+            t.damage(world, world.getDamageSources().indirectMagic(fb, sp), splashDmg);
+            t.setOnFireFor(3);
+        }
+        VfxSystem.flash(world, pos);
+        VfxSystem.playSound(world, pos, SoundEvents.ENTITY_GENERIC_EXPLODE.value(), SoundCategory.PLAYERS, 1.1f, 1.0f);
+        fb.discard();
+    }
+
     @Override
     public void onJoin(ServerPlayerEntity player) {
         YPNetworking.sendMorphCatalog(player, getKilledMobs(player));
-        YPNetworking.sendMorphView(player, false, -1, 1.62f, 1.8f, "");
+        ActiveMorph morph = ACTIVE_MORPHS.get(player.getUuid());
+        if (morph != null && morph.disguise != null && !morph.disguise.isRemoved()) {
+            YPNetworking.sendMorphView(player, true, morph.disguise.getId(),
+                    morph.profile.eyeHeight(), morph.profile.entityHeight(), morph.profile.entityId());
+        } else {
+            YPNetworking.sendMorphView(player, false, -1, 1.62f, 1.8f, "");
+        }
     }
 
     @Override
     public void onDisconnect(ServerPlayerEntity player) {
         clearMorph(player, false);
+        arrowHandler.clearPlayer(player.getUuid());
     }
 
     @Override

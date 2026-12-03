@@ -78,9 +78,19 @@ public final class ArtifactSpawnSystem {
     }
 
     public static ActionResult guardBlockInteraction(ServerPlayerEntity player, Hand hand, BlockPos pos) {
-        ItemStack held = player.getStackInHand(hand);
-        if (!isArtifact(held) || !(player.getEntityWorld() instanceof ServerWorld world)) return ActionResult.PASS;
+        if (!(player.getEntityWorld() instanceof ServerWorld world)) return ActionResult.PASS;
         var state = world.getBlockState(pos);
+        if (state.getBlock() instanceof net.minecraft.block.ShelfBlock) {
+            for (int i = 0; i < 9; i++) {
+                if (isArtifact(player.getInventory().getStack(i))) {
+                    player.sendMessage(Text.literal("World Artifacts cannot be stored on a Shelf while in your hotbar.")
+                            .formatted(Formatting.RED), true);
+                    return ActionResult.FAIL;
+                }
+            }
+        }
+        ItemStack held = player.getStackInHand(hand);
+        if (!isArtifact(held)) return ActionResult.PASS;
         if (state.isOf(Blocks.DECORATED_POT) || state.isOf(Blocks.CHISELED_BOOKSHELF)
                 || state.isOf(Blocks.ENDER_CHEST) || state.isOf(Blocks.HOPPER)
                 || state.getBlock() instanceof net.minecraft.block.ShelfBlock) {
@@ -89,6 +99,15 @@ public final class ArtifactSpawnSystem {
             return ActionResult.FAIL;
         }
         return ActionResult.PASS;
+    }
+
+    public static boolean isCurrentGeneration(MinecraftServer server, ItemStack stack) {
+        if (server == null || !isArtifact(stack)) return false;
+        ArtifactStore store = ArtifactStore.get(server);
+        int gen = getGeneration(stack);
+        if (isGrimoire(stack)) return gen == store.grimoireGeneration && gen > 0;
+        if (isGauntlet(stack)) return gen == store.gauntletGeneration && gen > 0;
+        return false;
     }
 
     public static ItemStack createGrimoire(int generation) {

@@ -93,9 +93,9 @@ public final class YPClientNetworking {
         }
     }
 
-    public static void sendPoseidonConfirm() {
+    public static void sendPoseidonConfirm(boolean confirmed) {
         if (ClientPlayNetworking.canSend(YPNetworking.PoseidonConfirmPayload.ID)) {
-            ClientPlayNetworking.send(new YPNetworking.PoseidonConfirmPayload());
+            ClientPlayNetworking.send(new YPNetworking.PoseidonConfirmPayload(confirmed));
         }
     }
 

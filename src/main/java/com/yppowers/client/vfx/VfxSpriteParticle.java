@@ -15,19 +15,24 @@ final class VfxSpriteParticle extends BillboardParticle {
                       double vx, double vy, double vz,
                       SpriteProvider sprites, Random random,
                       float red, float green, float blue) {
-        super(world, x, y, z, vx, vy, vz, sprites.getSprite(random));
+        super(world, x, y, z, sprites.getSprite(random));
+        this.velocityX = vx;
+        this.velocityY = vy;
+        this.velocityZ = vz;
         this.maxAge = 16 + random.nextInt(14);
         this.scale = 0.18f + random.nextFloat() * 0.16f;
         this.gravityStrength = 0.0f;
         this.velocityMultiplier = 0.94f;
         this.collidesWithWorld = false;
         this.zRotation = random.nextFloat() * (float) (Math.PI * 2.0);
+        this.lastZRotation = this.zRotation;
         this.setColor(red, green, blue);
         this.setAlpha(0.95f);
     }
 
     @Override
     public void tick() {
+        this.lastZRotation = this.zRotation;
         super.tick();
         if (this.isAlive()) {
             float progress = Math.min(1.0f, (float) this.age / Math.max(1, this.maxAge));

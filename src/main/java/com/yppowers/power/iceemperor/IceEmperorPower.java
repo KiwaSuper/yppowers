@@ -146,24 +146,25 @@ public final class IceEmperorPower extends Power {
             player.sendMessage(Text.literal("Ice Emperor is toggled OFF (press Shift+H to enable).").formatted(Formatting.YELLOW), true);
             return false;
         }
+        boolean testMode = com.yppowers.system.TestModeSystem.isEnabled(player.getUuid());
         return switch (slot) {
             case PRIMARY -> cds.checkReady(player, CD_ABS_ZERO, "Absolute Zero");
             case ULTIMATE -> cds.checkReady(player, CD_METEOR, "Ice Meteor");
             case SECONDARY -> {
-                if (EnergySystem.get(server).isBleeding(player.getUuid())) {
+                if (!testMode && EnergySystem.get(server).isBleeding(player.getUuid())) {
                     player.sendMessage(Text.literal("You are Bleeding. Abilities are disabled.").formatted(Formatting.RED), true);
                     yield false;
                 }
                 yield cds.checkReady(player, CD_GUARDS, "Frost Guards");
             }
             case AWAKENING -> {
-                if (EnergySystem.get(server).isBleeding(player.getUuid())) {
+                if (!testMode && EnergySystem.get(server).isBleeding(player.getUuid())) {
                     player.sendMessage(Text.literal("You are Bleeding.").formatted(Formatting.RED), true);
                     yield false;
                 }
                 if (!cds.checkReady(player, CD_HEAT_LOCKOUT, "Heat Blast lockout")) yield false;
                 double min = YPConfig.get().powers.iceEmperor.heatBlastMinEnergy;
-                if (EnergySystem.get(server).getEnergy(player.getUuid()) + 1.0e-6 < min) {
+                if (!testMode && EnergySystem.get(server).getEnergy(player.getUuid()) + 1.0e-6 < min) {
                     player.sendMessage(Text.literal("Heat Blast requires at least " + (int) Math.ceil(min) + " Energy.").formatted(Formatting.RED), true);
                     yield false;
                 }
@@ -210,7 +211,7 @@ public final class IceEmperorPower extends Power {
         Box area = player.getBoundingBox().expand(rad);
         for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, area, e -> CombatUtil.canHarm(player, e))) {
             if (target.getEntityPos().distanceTo(player.getEntityPos()) > rad) continue;
-            target.damage(world, world.getDamageSources().freeze(), 4.0f);
+            target.damage(world, world.getDamageSources().indirectMagic(player, player), 4.0f);
             target.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, cfg.freezeDurationTicks + 40, 3));
             FreezeSystem.freeze(target, FreezeSystem.Source.ICE_EMPEROR, cfg.freezeDurationTicks);
             // Temporary unbreakable packed-ice prison around target feet/torso (no Silk Touch dupe)
@@ -234,11 +235,11 @@ public final class IceEmperorPower extends Power {
         HitResult hit = player.raycast(48.0, 0.0f, false);
         Vec3d impact = hit.getPos();
 
-        double r = Math.min(cfg.meteorRadius, 32.0);
+        double r = cfg.meteorRadius;
         Box box = Box.of(impact, r * 2.0, r * 2.0, r * 2.0);
         for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, box, e -> CombatUtil.canHarm(player, e))) {
             if (target.getEntityPos().distanceTo(impact) > r) continue;
-            target.damage(world, world.getDamageSources().freeze(), (float) cfg.meteorDamage);
+            target.damage(world, world.getDamageSources().indirectMagic(player, player), (float) cfg.meteorDamage);
             target.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, cfg.meteorEffectDurationTicks, 3));
             target.addStatusEffect(new StatusEffectInstance(StatusEffects.BLINDNESS, Math.min(80, cfg.meteorEffectDurationTicks), 0));
             FreezeSystem.freeze(target, FreezeSystem.Source.ICE_EMPEROR, Math.min(60, cfg.meteorEffectDurationTicks));
@@ -324,11 +325,12 @@ public final class IceEmperorPower extends Power {
             if (target.getEntityPos().distanceTo(player.getEntityPos()) > cfg.heatBlastRadius) continue;
             target.setOnFireFor(cfg.heatBlastFireSeconds);
             target.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, cfg.heatBlastSlownessTicks, cfg.heatBlastSlownessAmplifier));
-            target.damage(world, world.getDamageSources().onFire(), 6.0f);
+            target.damage(world, world.getDamageSources().indirectMagic(player, player), 6.0f);
         }
         VfxSystem.shockwave(world, ParticleTypes.FLAME, ParticleTypes.LAVA, player.getEntityPos().add(0, 0.5, 0), cfg.heatBlastRadius, 40);
         VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.ENTITY_BLAZE_SHOOT, SoundCategory.PLAYERS, 1.6f, 0.6f);
-        player.sendMessage(Text.literal("HEAT BLAST! All Energy spent — Ice Emperor locked for 60s.").formatted(Formatting.GOLD, Formatting.BOLD), true);
+        int lockSeconds = Math.max(1, cfg.heatBlastLockoutTicks / 20);
+        player.sendMessage(Text.literal("HEAT BLAST! All Energy spent — Ice Emperor locked for " + lockSeconds + "s.").formatted(Formatting.GOLD, Formatting.BOLD), true);
     }
 
     @Override
@@ -429,7 +431,7 @@ public final class IceEmperorPower extends Power {
             for (LivingEntity mob : world.getEntitiesByClass(LivingEntity.class, area,
                     e -> e instanceof Monster && CombatUtil.canHarm(player, e))) {
                 mob.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, 50, 1));
-                mob.damage(world, world.getDamageSources().freeze(), (float) cfg.auraFreezeDamage);
+                mob.damage(world, world.getDamageSources().indirectMagic(player, player), (float) cfg.auraFreezeDamage);
             }
         }
     }
@@ -445,9 +447,11 @@ public final class IceEmperorPower extends Power {
 
     @Override
     public void onJoin(ServerPlayerEntity player) {
-        if (isKitEnabled(player)) formHandler.applyAttributes(player, formHandler.getForm(player));
+        boolean active = isKitEnabled(player);
+        if (active) formHandler.applyAttributes(player, formHandler.getForm(player));
         if (player.getEntityWorld().getServer() != null) {
-            YPNetworking.broadcastIceEmperorForm(player.getEntityWorld().getServer(), player, formHandler.getForm(player).name(), true);
+            YPNetworking.broadcastIceEmperorForm(player.getEntityWorld().getServer(), player,
+                    active ? formHandler.getForm(player).name() : "", active);
         }
     }
 
@@ -458,7 +462,9 @@ public final class IceEmperorPower extends Power {
         PlayerDataStore store = PlayerDataStore.get(server);
         for (ServerPlayerEntity other : server.getPlayerManager().getPlayerList()) {
             if (store.hasPower(other, PowerId.ICE_EMPEROR)) {
-                YPNetworking.sendIceEmperorForm(player, other.getUuid().toString(), formHandler.getForm(other).name(), true);
+                boolean active = isKitEnabled(other);
+                YPNetworking.sendIceEmperorForm(player, other.getUuid().toString(),
+                        active ? formHandler.getForm(other).name() : "", active);
             }
         }
     }
@@ -466,6 +472,26 @@ public final class IceEmperorPower extends Power {
     @Override
     public void onRespawn(ServerPlayerEntity newPlayer, ServerPlayerEntity oldPlayer) {
         if (isKitEnabled(newPlayer)) formHandler.applyAttributes(newPlayer, formHandler.getForm(newPlayer));
+    }
+
+    @Override
+    public void onGrimoireSuspend(ServerPlayerEntity player) {
+        formHandler.clearAttributes(player);
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server != null) {
+            SummonSystem.discardCategory(server, player.getUuid(), CAT_GUARD);
+            YPNetworking.broadcastIceEmperorForm(server, player, "", false);
+        }
+    }
+
+    @Override
+    public void onGrimoireResume(ServerPlayerEntity player) {
+        boolean active = isKitEnabled(player);
+        if (active) formHandler.applyAttributes(player, formHandler.getForm(player));
+        if (player.getEntityWorld().getServer() != null) {
+            YPNetworking.broadcastIceEmperorForm(player.getEntityWorld().getServer(), player,
+                    active ? formHandler.getForm(player).name() : "", active);
+        }
     }
 
     @Override

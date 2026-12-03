@@ -94,8 +94,12 @@ public final class TimeWarperPower extends Power {
 
     @Override
     public boolean supportsSlot(ServerPlayerEntity player, AbilitySlot slot) {
+        if (slot == AbilitySlot.SECONDARY_ALT) {
+            MinecraftServer server = player.getEntityWorld().getServer();
+            return server != null && com.yppowers.progression.AwakeningSystem.isAwakened(server, player.getUuid(), PowerId.TIME_WARPER);
+        }
         return slot == AbilitySlot.PRIMARY || slot == AbilitySlot.PRIMARY_ALT
-                || slot == AbilitySlot.SECONDARY || slot == AbilitySlot.SECONDARY_ALT
+                || slot == AbilitySlot.SECONDARY
                 || slot == AbilitySlot.ULTIMATE;
     }
 
@@ -138,9 +142,12 @@ public final class TimeWarperPower extends Power {
                     yield false;
                 }
                 boolean hasChunk = PortableChunkSystem.get(server).hasReplica(player.getUuid());
-                yield cds.checkReady(player,
+                if (!cds.checkReady(player,
                         hasChunk ? PortableChunkSystem.CD_CHUNK_SWAP : PortableChunkSystem.CD_CHUNK_CAPTURE,
-                        hasChunk ? "Portable Chunk Swap" : "Chunk Capture");
+                        hasChunk ? "Portable Chunk Swap" : "Chunk Capture")) {
+                    yield false;
+                }
+                yield PortableChunkSystem.canCaptureOrSwap(player);
             }
             default -> false;
         };
@@ -303,6 +310,7 @@ public final class TimeWarperPower extends Power {
         }
 
         blackHoleHandler.serverTick(server);
+        cloneHandler.serverTick(server);
     }
 
     @Override
@@ -317,6 +325,11 @@ public final class TimeWarperPower extends Power {
 
     @Override
     public void onJoin(ServerPlayerEntity player) {
+        cloneHandler.restoreClones(player);
+    }
+
+    @Override
+    public void onGrimoireResume(ServerPlayerEntity player) {
         cloneHandler.restoreClones(player);
     }
 
@@ -354,6 +367,7 @@ public final class TimeWarperPower extends Power {
         activeTimeStops.clear();
         rewindHistory.clear();
         blackHoleHandler.clearAll();
+        cloneHandler.clearTrackedShards();
     }
 
     private boolean isRealityForm(ServerPlayerEntity player) {

@@ -1,6 +1,6 @@
-# YP Powers (v3.0.0)
+# YP Powers (v3.0.1)
 
-A Fabric mod for **Minecraft Java Edition 1.21.11** (built for **Java 21**) adding **17 unique combat powers**, **Rituals & Awakenings**, **World Artifacts** (*Grimoire of Light* & *Gauntlet of Darkness*), a **Compact 3-Key + Sneak** control scheme (5 keybinds), a **Dual-Path VFX Engine** (Minimal & Sodium Extra safe), Energy (`6.0/s` regen) & Bleeding, consent-based alliances, a 30-second anti-combat-log PvP timer, global Grace periods, Pocket & Time Domains, mob morphing, a 3-Tab Power Menu (`U`), and `schemaVersion = 4` structured JSON configuration.
+A Fabric mod for **Minecraft Java Edition 1.21.11** (built for **Java 21**) adding **17 unique combat powers**, **Rituals & Awakenings**, **World Artifacts** (*Grimoire of Light* & *Gauntlet of Darkness*), a **Compact 3-Key + Sneak** control scheme (5 keybinds), a **Dual-Path VFX Engine** (Minimal & Sodium Extra safe), Energy (`6.0/s` regen) & Bleeding, consent-based alliances, a 30-second anti-combat-log PvP timer, global Grace periods, Pocket & Time Domains, mob morphing, a 3-Tab Power Menu (`U`), and `schemaVersion = 5` structured JSON configuration.
 
 ---
 
@@ -9,7 +9,7 @@ A Fabric mod for **Minecraft Java Edition 1.21.11** (built for **Java 21**) addi
 1. **Java 21** (JDK/JRE 21+)
 2. **Minecraft 1.21.11** with [Fabric Loader](https://fabricmc.net/use/) **0.18.1+**
 3. [Fabric API](https://modrinth.com/mod/fabric-api) **0.141.6+1.21.11+**
-4. Place `yppowers-3.0.0.jar` and Fabric API in `.minecraft/mods` (required on **both server and client** for multiplayer).
+4. Place `yppowers-3.0.1.jar` and Fabric API in `.minecraft/mods` (required on **both server and client** for multiplayer).
 
 ---
 
@@ -122,7 +122,7 @@ Rebind all keys under **Options → Controls → Key Binds → YP Powers**:
 
 ## Configuration
 
-Configuration is saved cleanly as structured JSON (`schemaVersion = 4`) at `config/yppowers.json`, organized into `general`, `energy`, `combat`, `hud`, `rituals`, `awakenings`, `artifacts`, and `powers` sections. Edit and run `/yp config reload` in-game to apply changes immediately without restarting.
+Configuration is saved cleanly as structured JSON (`schemaVersion = 5`) at `config/yppowers.json`, organized into `general`, `energy`, `combat`, `hud`, `rituals`, `awakenings`, `artifacts`, and `powers` sections. Edit and run `/yp config reload` in-game to apply changes immediately without restarting.
 
 ---
 
@@ -144,7 +144,7 @@ Run unit tests with:
 .\gradlew.bat test
 ```
 
-The built mod JAR is output to `build/libs/yppowers-3.0.0.jar`.
+The built mod JAR is output to `build/libs/yppowers-3.0.1.jar`.
 
 ---
 

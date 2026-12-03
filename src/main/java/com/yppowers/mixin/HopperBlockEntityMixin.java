@@ -1,6 +1,7 @@
 package com.yppowers.mixin;
 
 import com.yppowers.artifact.ArtifactSpawnSystem;
+import com.yppowers.system.SoulboundItemSystem;
 import net.minecraft.block.entity.HopperBlockEntity;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.inventory.Inventory;
@@ -15,14 +16,24 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class HopperBlockEntityMixin {
     @Inject(method = "extract(Lnet/minecraft/inventory/Inventory;Lnet/minecraft/entity/ItemEntity;)Z", at = @At("HEAD"), cancellable = true)
     private static void yppowers$blockHopperExtractEntity(Inventory inventory, ItemEntity itemEntity, CallbackInfoReturnable<Boolean> cir) {
-        if (itemEntity != null && ArtifactSpawnSystem.isArtifact(itemEntity.getStack())) {
+        if (itemEntity != null && (ArtifactSpawnSystem.isArtifact(itemEntity.getStack())
+                || SoulboundItemSystem.isSoulbound(itemEntity.getStack()))) {
             cir.setReturnValue(false);
         }
     }
 
     @Inject(method = "canInsert", at = @At("HEAD"), cancellable = true)
     private static void yppowers$blockHopperInsert(Inventory inventory, ItemStack stack, int slot, Direction side, CallbackInfoReturnable<Boolean> cir) {
-        if (ArtifactSpawnSystem.isArtifact(stack) && !ArtifactSpawnSystem.isAllowedStorageInventory(inventory)) {
+        if ((ArtifactSpawnSystem.isArtifact(stack) || SoulboundItemSystem.isSoulbound(stack))
+                && !ArtifactSpawnSystem.isAllowedStorageInventory(inventory)) {
+            cir.setReturnValue(false);
+        }
+    }
+
+    @Inject(method = "canExtract", at = @At("HEAD"), cancellable = true)
+    private static void yppowers$blockHopperExtractSlot(Inventory hopperInventory, Inventory fromInventory, ItemStack stack, int slot, Direction side,
+                                                        CallbackInfoReturnable<Boolean> cir) {
+        if (ArtifactSpawnSystem.isArtifact(stack) || SoulboundItemSystem.isSoulbound(stack)) {
             cir.setReturnValue(false);
         }
     }

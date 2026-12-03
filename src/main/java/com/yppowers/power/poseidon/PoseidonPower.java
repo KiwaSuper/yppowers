@@ -201,6 +201,10 @@ public final class PoseidonPower extends Power {
         MinecraftServer server = player.getEntityWorld().getServer();
         if (server == null) return;
         ItemStack trident = ensureTrident(player);
+        if (trident.isEmpty()) {
+            player.sendMessage(Text.literal("Inventory full — could not issue Trident of Poseidon.").formatted(Formatting.YELLOW), true);
+            return;
+        }
         boolean riptide = !ItemMarkerUtil.hasFlag(trident, KEY_RIPTIDE);
         ItemMarkerUtil.setFlag(trident, KEY_RIPTIDE, riptide);
         applyTridentEnchants(player, trident, riptide);
@@ -272,9 +276,14 @@ public final class PoseidonPower extends Power {
 
     @Override
     public void onPlayerTick(ServerPlayerEntity player) {
+        EntityAttributeInstance speed = player.getAttributeInstance(EntityAttributes.MOVEMENT_SPEED);
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server != null && com.yppowers.system.GraceSystem.isActive(server)) {
+            if (speed != null && speed.getModifier(MOD_LAND_SLOW) != null) speed.removeModifier(MOD_LAND_SLOW);
+            return;
+        }
         PowerConfigs.Poseidon cfg = YPConfig.get().powers.poseidon;
         boolean inWater = meetsWaterCondition(player);
-        EntityAttributeInstance speed = player.getAttributeInstance(EntityAttributes.MOVEMENT_SPEED);
 
         if (inWater) {
             if (speed != null && speed.getModifier(MOD_LAND_SLOW) != null) speed.removeModifier(MOD_LAND_SLOW);
@@ -327,6 +336,25 @@ public final class PoseidonPower extends Power {
     }
 
     @Override
+    public void onGrimoireSuspend(ServerPlayerEntity player) {
+        onRemove(player);
+    }
+
+    @Override
+    public void onGrimoireResume(ServerPlayerEntity player) {
+        ensureTrident(player);
+    }
+
+    @Override
+    public void onConfigReload(ServerPlayerEntity player) {
+        ItemStack existing = SoulboundItemSystem.find(player, PowerId.POSEIDON, TRIDENT_TAG);
+        if (!existing.isEmpty()) {
+            applyTridentEnchants(player, existing, ItemMarkerUtil.hasFlag(existing, KEY_RIPTIDE));
+            player.currentScreenHandler.sendContentUpdates();
+        }
+    }
+
+    @Override
     public boolean shouldPreventDrop(ServerPlayerEntity player, ItemStack stack) {
         return SoulboundItemSystem.isSoulbound(stack, PowerId.POSEIDON, TRIDENT_TAG);
     }
@@ -343,7 +371,7 @@ public final class PoseidonPower extends Power {
     private boolean hasNearbyWater(ServerPlayerEntity player) {
         if (player.isTouchingWater()) return true;
         if (!(player.getEntityWorld() instanceof ServerWorld world)) return false;
-        int r = (int) Math.min(32, Math.ceil(YPConfig.get().powers.poseidon.tsunamiSearchRadius));
+        int r = (int) Math.ceil(YPConfig.get().powers.poseidon.tsunamiSearchRadius);
         BlockPos center = player.getBlockPos();
         int step = r > 16 ? 2 : 1;
         for (int dx = -r; dx <= r; dx += step) {
@@ -372,8 +400,10 @@ public final class PoseidonPower extends Power {
             applyTridentEnchants(player, trident, true);
             return trident;
         });
-        applyTridentEnchants(player, stack, ItemMarkerUtil.hasFlag(stack, KEY_RIPTIDE));
-        player.currentScreenHandler.sendContentUpdates();
+        if (!stack.isEmpty()) {
+            applyTridentEnchants(player, stack, ItemMarkerUtil.hasFlag(stack, KEY_RIPTIDE));
+            player.currentScreenHandler.sendContentUpdates();
+        }
         return stack;
     }
 

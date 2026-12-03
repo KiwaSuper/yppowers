@@ -42,7 +42,17 @@ public final class AwakeningSystem {
     public static void activate(ServerPlayerEntity player) {
         if (player == null || !player.isAlive() || player.isRemoved()) return;
         MinecraftServer server = player.getEntityWorld().getServer();
-        if (server == null || !YPConfig.get().awakenings.enabled) return;
+        if (server == null) return;
+
+        Power power = PlayerDataStore.get(server).getPower(player);
+        boolean bypassingForTimeDomainExit = power != null && power.id() == PowerId.TIME_WARPER
+                && com.yppowers.power.timewarper.TimeDomainManager.isInTimeDomain(player);
+        if (bypassingForTimeDomainExit) {
+            power.onAwakeningActivate(player);
+            return;
+        }
+
+        if (!YPConfig.get().awakenings.enabled) return;
         if (GraceSystem.blockAbility(player)) return;
 
         if (EnergySystem.get(server).isBleeding(player.getUuid())) {
@@ -51,7 +61,6 @@ public final class AwakeningSystem {
             return;
         }
 
-        Power power = PlayerDataStore.get(server).getPower(player);
         if (power == null) {
             player.sendMessage(Text.literal("You do not have a power assigned.").formatted(Formatting.GRAY), true);
             return;
@@ -69,21 +78,23 @@ public final class AwakeningSystem {
             return;
         }
 
-        boolean bypassingForTimeDomainExit = power.id() == PowerId.TIME_WARPER
-                && com.yppowers.power.timewarper.TimeDomainManager.isInTimeDomain(player);
         CooldownSystem cds = CooldownSystem.get(server);
-        if (!bypassingForTimeDomainExit && !TestModeSystem.isEnabled(player.getUuid())
+        if (!TestModeSystem.isEnabled(player.getUuid())
                 && !cds.checkReady(player, power.awakeningCooldownKey(), power.id().displayName() + " Awakening")) {
             return;
         }
 
-        double cost = (bypassingForTimeDomainExit || TestModeSystem.isEnabled(player.getUuid()))
+        double cost = TestModeSystem.isEnabled(player.getUuid())
                 ? 0.0 : power.awakeningEnergyCost(player);
         if (cost > 0.0 && !EnergySystem.get(server).trySpend(player, cost, power.id().displayName() + " Awakening")) {
             return;
         }
 
         power.onAwakeningActivate(player);
+    }
+
+    public static void clearPendingConfirmation(UUID playerId) {
+        if (playerId != null) PENDING_CONFIRMATIONS.remove(playerId);
     }
 
     public static void requestDestructiveConfirmation(ServerPlayerEntity player, PowerId powerId, String actionId, String prompt) {

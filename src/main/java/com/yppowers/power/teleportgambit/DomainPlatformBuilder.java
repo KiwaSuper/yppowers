@@ -12,9 +12,13 @@ final class DomainPlatformBuilder {
     private DomainPlatformBuilder() {}
 
     static void ensureArenaBuilt(ServerWorld domainWorld) {
+        ensureArenaBuilt(domainWorld, 0, 0);
+    }
+
+    static void ensureArenaBuilt(ServerWorld domainWorld, int centerX, int centerZ) {
         if (domainWorld == null) return;
         // Quick marker check: if center floor is already quartz/obsidian, arena is ready.
-        if (domainWorld.getBlockState(new BlockPos(0, FLOOR_Y, 0)).isOf(Blocks.QUARTZ_BLOCK)) {
+        if (domainWorld.getBlockState(new BlockPos(centerX, FLOOR_Y, centerZ)).isOf(Blocks.QUARTZ_BLOCK)) {
             return;
         }
         int rSq = ARENA_RADIUS * ARENA_RADIUS;
@@ -23,7 +27,7 @@ final class DomainPlatformBuilder {
             for (int dz = -ARENA_RADIUS; dz <= ARENA_RADIUS; dz++) {
                 int dSq = dx * dx + dz * dz;
                 if (dSq > rSq) continue;
-                BlockPos floor = new BlockPos(dx, FLOOR_Y, dz);
+                BlockPos floor = new BlockPos(centerX + dx, FLOOR_Y, centerZ + dz);
                 if (dSq >= innerSq) {
                     domainWorld.setBlockState(floor, Blocks.OBSIDIAN.getDefaultState(), 2);
                     domainWorld.setBlockState(floor.up(), Blocks.CRYING_OBSIDIAN.getDefaultState(), 2);

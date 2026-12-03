@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.0.1 — Thor Density V Revert & Comprehensive Bug-Fix Pass (Java 21)
+
+### Thor Revert & Schema Migration (`schemaVersion = 5`)
+- Reverted Thor's soulbound mace back to **Density V** (`maceDensityLevel = 5`) and **Fire Aspect II** (`maceFireAspectLevel = 2`) in `PowerConfigs.Thor` (`schemaVersion = 5` automatically upgrades `schemaVersion = 4` default values while keeping custom edits intact, and `/yp config reload` now refreshes online players' soulbound enchantments).
+- Fixed Thor `onAttack` lightning damage being swallowed by vanilla mace melee i-frames (`timeUntilRegen`), added Bleeding + 10-tick lightning hit cooldown guards, and added vanilla ground lift on `ThorMaceItemMixin` Riptide launch without delayed server velocity rubberbanding.
+
+### Critical Gameplay, Controls, VFX & Mixin Fixes
+- **Grimoire & Boots Flight**: Fixed `2xSpace` cancelling Grimoire of Light takeoff/landing (`YPKeybinds` / `YPNetworking`) and accurate active flying pill state; fixed Boots of the Sky landing not resetting active flight state/recharging on the ground.
+- **Custom VFX & Particles**: Switched `VfxSpriteParticle` to the 5-arg `BillboardParticle` constructor so directional geometric velocities aren't randomized, stopped 360° per-tick rotation flicker, and mapped Fallout Warrior's `RAD_GREEN` VFX to `"toxic"`.
+- **Freeze & Stun Enforcement**: Replaced ineffective `ServerPlayerEntity.tick()` cancellation with `ServerPlayNetworkHandlerMixin.onPlayerMove` anchor locking + velocity/attack/ability blocking across Time Stop, Serious Punch, Ice Emperor, and Poseidon Tsunami.
+- **Soulbound Dupe/Loss & Artifact Containment**: Blocked dropping (`Q`/cursor throw) and chest/hopper storage of soulbound items (keeping Fire God's infinite-fuel ember allowed in furnaces), fixed `keepInventory`/armor-slot/cancelled-death restoration in `ServerPlayerEntityMixin`, fixed Fire God's survival potion ritual trigger (`PotionItemMixin` `@At("HEAD")`), blocked powered `ShelfBlock` hotbar artifact hiding, and lowered artifact void-respawn threshold below bedrock (`bottomY - 16`) with generation validation.
+- **Shadow Archer Fixes**: Repaired disguise crosshair after `GameRenderer.updateCrosshairTarget` (including non-living interactables), fixed morph camera eye height via `Entity.getStandingEyeHeight`, implemented Bow Mode `Punch II` + Bleeding check, and replaced Blaze/Ghast morph griefing fireballs with safe attributed blasts.
+
+### Power, Progression, UI & Command Fixes
+- **Divinity Shield**: Wired `shouldPreventShieldDisable` so axes cannot disable Aegis of Divinity, moved reflect & burst charging into post-mitigation positive-damage hits (`modifyPostMitigationDamage`), matched Awakened `+2` dome movement barrier radius, and skipped ally projectiles.
+- **Ice Emperor, Illusionist, Kitsune, Time Warper & Teleport Gambit**: Fixed Ice Form attribute recovery after Grace/lockout and attributed Ice damage to the caster; fixed permanent `NoGravity` on disconnected/dimension-changed targets in Illusionist/Kitsune; added `DISGUISE_TAG` & line-of-sight/pounce checks on Kitsune; fixed Time Warper Time Domain exit bypass + unawakened `Shift+H` fallback + Portable Chunk temp-block/partial-swap safety + `timeShardLifetimeTicks` despawn; allocated isolated Teleport Gambit Domain platforms per active session and cleared dead visitor returns.
+- **Controls, Bleeding, Energy, Grimoire & UI**: Allowed free cancel/deactivation actions while Bleeding (`isCancelOrDeactivateAction`); validated targets/destinations/domains before spending Energy; added clean `onGrimoireSuspend`/`onGrimoireResume` hooks; stopped passive awakenings from misfiring Ultimates via `Shift+V`; fixed narrow-screen Power Menu overlap/wrapping; cleared server confirmation on `PoseidonConfirmScreen` cancel.
+- **Systems & Commands**: Fixed full-HP respawn with `globalHealthEnabled = true`, unlocked Awakenings when `rituals.enabled = false`, exempted Creative mode in `ServerPlayerInteractionManagerMixin`, supported offline ally removal & rejected self-removal in `/yp alliance remove`, pruned expired invites on decline, and marked `/yp web_slingers give` as soulbound.
+
 ## 3.0.0 — Compact 3-Key Controls, Dual-Path VFX Engine & SMP Rebalance (Java 21)
 
 ### Compact 3-Key Control Scheme (19 Keys → 5 Keybinds)

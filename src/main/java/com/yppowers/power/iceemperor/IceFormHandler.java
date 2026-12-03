@@ -95,9 +95,19 @@ final class IceFormHandler {
         }
         IceForm form = getForm(player);
         if (form == IceForm.ARMOURED) {
+            EntityAttributeInstance spd = player.getAttributeInstance(EntityAttributes.MOVEMENT_SPEED);
+            if (spd != null && spd.getModifier(MOD_SPEED) == null) {
+                applyAttributes(player, form);
+            }
             StatusEffectInstance res = player.getStatusEffect(StatusEffects.RESISTANCE);
             if (res == null || (res.getAmplifier() == cfg.armouredResistanceAmplifier && res.getDuration() <= 10)) {
                 player.addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 40, cfg.armouredResistanceAmplifier, false, false));
+            }
+        } else if (form == IceForm.ASSASSIN) {
+            EntityAttributeInstance spd = player.getAttributeInstance(EntityAttributes.MOVEMENT_SPEED);
+            EntityAttributeInstance hp = player.getAttributeInstance(EntityAttributes.MAX_HEALTH);
+            if ((spd != null && spd.getModifier(MOD_SPEED) == null) || (hp != null && hp.getModifier(MOD_HEALTH) == null)) {
+                applyAttributes(player, form);
             }
         } else if (form == IceForm.STEALTH && player.getEntityWorld() instanceof ServerWorld world
                 && world.getServer() != null && world.getServer().getTicks() % cfg.stealthUpdateIntervalTicks == 0) {

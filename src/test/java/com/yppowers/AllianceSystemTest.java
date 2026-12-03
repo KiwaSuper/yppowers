@@ -60,11 +60,22 @@ class AllianceSystemTest {
         assertFalse(sys.acceptInvite(bob, alice, afterExpiry));
         assertFalse(sys.areAllied(alice, bob));
 
-        // Decline clears invite without allying
+        // Decline clears invite without allying and prunes expired invites
         assertEquals(AllianceSystem.InviteResult.SENT, sys.sendInvite(alice, bob, 2000L));
-        assertTrue(sys.declineInvite(bob, alice));
+        assertTrue(sys.declineInvite(bob, alice, 2005L));
         assertFalse(sys.acceptInvite(bob, alice, 2010L));
         assertFalse(sys.areAllied(alice, bob));
+
+        assertEquals(AllianceSystem.InviteResult.SENT, sys.sendInvite(alice, bob, 2100L));
+        assertFalse(sys.declineInvite(bob, alice, 2100L + AllianceSystem.INVITE_LIFETIME_TICKS + 1L));
+
+        // Offline ally name lookup ignores self
+        sys.rememberName(alice, "Alice");
+        sys.rememberName(bob, "Bob");
+        assertTrue(sys.addAlliance(alice, bob));
+        assertEquals(bob, sys.findAllyUuidByName(null, alice, "bob"));
+        assertNull(sys.findAllyUuidByName(null, alice, "Alice"));
+        assertTrue(sys.removeAlliance(alice, bob));
 
         // Accept creates mutual alliance and blocks future invites
         assertEquals(AllianceSystem.InviteResult.SENT, sys.sendInvite(alice, bob, 3000L));

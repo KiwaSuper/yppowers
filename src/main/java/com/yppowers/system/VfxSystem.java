@@ -2,6 +2,7 @@ package com.yppowers.system;
 
 import com.yppowers.config.YPConfig;
 import com.yppowers.network.YPNetworking;
+import net.minecraft.particle.DustParticleEffect;
 import net.minecraft.particle.ParticleEffect;
 import net.minecraft.particle.ParticleType;
 import net.minecraft.particle.ParticleTypes;
@@ -165,6 +166,7 @@ public final class VfxSystem {
 
     public static String inferEffectId(ParticleEffect particle) {
         if (particle == null) return "spark";
+        if (particle instanceof DustParticleEffect) return "toxic";
         ParticleType<?> type = particle.getType();
         if (type == ParticleTypes.SNOWFLAKE || type == ParticleTypes.ITEM_SNOWBALL
                 || type == ParticleTypes.SPLASH || type == ParticleTypes.BUBBLE_POP) {

@@ -138,13 +138,15 @@ public final class TeleportGambitPower extends Power {
         if (server == null) return false;
         CooldownSystem cds = CooldownSystem.get(server);
         if (slot == AbilitySlot.PRIMARY) {
-            return cds.checkReady(player, CD_GATEWAY, "Gateway");
+            if (!cds.checkReady(player, CD_GATEWAY, "Gateway")) return false;
+            return canOpenGateway(player);
         }
         if (slot == AbilitySlot.SECONDARY) {
             if (domainManager.isBusy(player.getUuid())) {
                 player.sendMessage(Text.literal("Domain is already active or charging.").formatted(Formatting.YELLOW), true);
                 return false;
             }
+            if (!domainManager.canBeginCharge(player)) return false;
             return cds.checkReady(player, DomainManager.CD_DOMAIN, "Pocket Domain");
         }
         if (slot == AbilitySlot.ULTIMATE) {
@@ -173,12 +175,29 @@ public final class TeleportGambitPower extends Power {
         player.sendMessage(Text.literal("Opened a Random Gambit Portal!").formatted(Formatting.AQUA), true);
     }
 
+    private static BlockPos resolveGatewayPos(ServerPlayerEntity player, ServerWorld world) {
+        Vec3d look = CombatUtil.safeLook(player);
+        BlockPos portalPos = BlockPos.ofFloored(player.getEntityPos().add(look.x * 2.0, 0.0, look.z * 2.0));
+        if (!world.getBlockState(portalPos).isAir()) portalPos = portalPos.up();
+        return portalPos;
+    }
+
+    private static boolean canOpenGateway(ServerPlayerEntity player) {
+        if (!(player.getEntityWorld() instanceof ServerWorld world)) return false;
+        BlockPos portalPos = resolveGatewayPos(player, world);
+        if (!com.yppowers.power.timewarper.TimeDomainManager.mayModifyBlock(world, portalPos)
+                || TempBlockSystem.isProtectedBlock(world, portalPos, world.getBlockState(portalPos))) {
+            player.sendMessage(Text.literal("Cannot place Gateway here!").formatted(Formatting.RED), true);
+            return false;
+        }
+        return true;
+    }
+
     private void openGateway(ServerPlayerEntity player) {
         if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
         PowerConfigs.TeleportGambit cfg = YPConfig.get().powers.teleportGambit;
         Vec3d look = CombatUtil.safeLook(player);
-        BlockPos portalPos = BlockPos.ofFloored(player.getEntityPos().add(look.x * 2.0, 0.0, look.z * 2.0));
-        if (!world.getBlockState(portalPos).isAir()) portalPos = portalPos.up();
+        BlockPos portalPos = resolveGatewayPos(player, world);
 
         if (!TempBlockSystem.setTemporary(world, portalPos, Blocks.END_PORTAL.getDefaultState(),
                 cfg.gatewayDurationTicks, "gambit_gateway", true, null)) {

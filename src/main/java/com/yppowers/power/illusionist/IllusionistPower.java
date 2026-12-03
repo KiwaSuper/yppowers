@@ -137,6 +137,11 @@ public final class IllusionistPower extends Power {
     }
 
     @Override
+    public boolean isCancelOrDeactivateAction(ServerPlayerEntity player, AbilitySlot slot) {
+        return slot == AbilitySlot.SECONDARY && heldEntities.containsKey(player.getUuid());
+    }
+
+    @Override
     public double energyCost(ServerPlayerEntity player, AbilitySlot slot) {
         return switch (slot) {
             case PRIMARY, PRIMARY_ALT, SECONDARY_ALT -> 0.0;
@@ -153,7 +158,15 @@ public final class IllusionistPower extends Power {
         CooldownSystem cds = CooldownSystem.get(server);
         return switch (slot) {
             case PRIMARY, PRIMARY_ALT, SECONDARY_ALT -> true;
-            case SECONDARY -> heldEntities.containsKey(player.getUuid()) || cds.checkReady(player, CD_GRIP, "Psychokinetic Grip");
+            case SECONDARY -> {
+                if (heldEntities.containsKey(player.getUuid())) yield true;
+                if (!cds.checkReady(player, CD_GRIP, "Psychokinetic Grip")) yield false;
+                if (findGripTarget(player) == null) {
+                    player.sendMessage(Text.literal("No target in Psychokinetic Grip range.").formatted(Formatting.YELLOW), true);
+                    yield false;
+                }
+                yield true;
+            }
             case ULTIMATE -> cds.checkReady(player, CD_PULL, "Celestial Pull");
             default -> false;
         };
@@ -208,6 +221,16 @@ public final class IllusionistPower extends Power {
                 }
             }
         }
+        if (targets.isEmpty()) {
+            player.sendMessage(Text.literal("Spatial Erasure: no erasable blocks.").formatted(Formatting.YELLOW), true);
+            return ActionResult.SUCCESS;
+        }
+        double cost = YPConfig.get().energy.defaultPrimaryCost;
+        if (!com.yppowers.system.TestModeSystem.isEnabled(player.getUuid())
+                && cost > 0.0
+                && !com.yppowers.system.EnergySystem.get(world.getServer()).trySpend(player, cost, "Spatial Erasure")) {
+            return ActionResult.SUCCESS;
+        }
 
         PowerConfigs.Illusionist cfg = YPConfig.get().powers.illusionist;
         BlockPos c = center.toImmutable();
@@ -243,12 +266,28 @@ public final class IllusionistPower extends Power {
         Entity current = heldEntities.remove(id);
         if (current != null) {
             releaseEntity(current);
+            MinecraftServer server = player.getEntityWorld().getServer();
+            if (server != null) {
+                CooldownSystem.get(server).set(id, CD_GRIP, YPConfig.get().powers.illusionist.gripReleaseCooldownTicks);
+            }
             player.sendMessage(Text.literal("Released Psychokinetic Grip.").formatted(Formatting.GRAY), true);
             return;
         }
-        if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+        Entity best = findGripTarget(player);
+        if (best == null) {
+            player.sendMessage(Text.literal("No target in Psychokinetic Grip range.").formatted(Formatting.YELLOW), true);
+            return;
+        }
+        heldEntities.put(id, best);
+        gripDistances.put(id, Math.max(2.0, Math.min(10.0, best.getEntityPos().distanceTo(player.getEyePos()))));
+        best.setNoGravity(true);
+        player.sendMessage(Text.literal("Gripped " + best.getName().getString() + "! (Shift+H or Attack to throw)").formatted(Formatting.LIGHT_PURPLE), true);
+    }
+
+    private Entity findGripTarget(ServerPlayerEntity player) {
+        if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return null;
         PowerConfigs.Illusionist cfg = YPConfig.get().powers.illusionist;
-        double range = cfg.gripRange + (AwakeningSystem.isAwakened(world.getServer(), id, PowerId.ILLUSIONIST) ? 4.0 : 0.0);
+        double range = cfg.gripRange + (AwakeningSystem.isAwakened(world.getServer(), player.getUuid(), PowerId.ILLUSIONIST) ? 4.0 : 0.0);
         Vec3d eye = player.getEyePos();
         Vec3d look = CombatUtil.safeLook(player);
         Box search = player.getBoundingBox().stretch(look.multiply(range)).expand(1.8);
@@ -267,14 +306,7 @@ public final class IllusionistPower extends Power {
                 best = candidate;
             }
         }
-        if (best == null) {
-            player.sendMessage(Text.literal("No target in Psychokinetic Grip range.").formatted(Formatting.YELLOW), true);
-            return;
-        }
-        heldEntities.put(id, best);
-        gripDistances.put(id, Math.max(2.0, Math.min(10.0, best.getEntityPos().distanceTo(eye))));
-        best.setNoGravity(true);
-        player.sendMessage(Text.literal("Gripped " + best.getName().getString() + "! (Shift+H or Attack to throw)").formatted(Formatting.LIGHT_PURPLE), true);
+        return best;
     }
 
     private boolean throwGrip(ServerPlayerEntity player) {
@@ -317,7 +349,7 @@ public final class IllusionistPower extends Power {
 
         CelestialPull pull = new CelestialPull(
                 player.getUuid(), world, center, moonPos, radius,
-                cfg.celestialWeightlessRadius, cfg.celestialCraterRadius, dmg, cfg.celestialPullDurationTicks
+                cfg.celestialWeightlessRadius, Math.max(cfg.celestialPullRadius, cfg.celestialCraterRadius), dmg, cfg.celestialPullDurationTicks
         );
         spawnHollowMoon(pull, cfg.celestialMoonMaxBlocks);
         activePulls.add(pull);
@@ -441,6 +473,9 @@ public final class IllusionistPower extends Power {
         pull.moonBlocks.clear();
         for (UUID id : pull.weightlessEntities) {
             Entity e = pull.world.getEntity(id);
+            if (e == null && server != null) {
+                e = server.getPlayerManager().getPlayer(id);
+            }
             if (e != null) e.setNoGravity(false);
         }
         pull.weightlessEntities.clear();
@@ -498,6 +533,15 @@ public final class IllusionistPower extends Power {
         erasureArmed.remove(player.getUuid());
         releaseEntity(heldEntities.remove(player.getUuid()));
         gripDistances.remove(player.getUuid());
+        MinecraftServer server = player.getEntityWorld().getServer();
+        Iterator<CelestialPull> it = activePulls.iterator();
+        while (it.hasNext()) {
+            CelestialPull pull = it.next();
+            if (pull.ownerId.equals(player.getUuid())) {
+                restorePullEntities(server, pull);
+                it.remove();
+            }
+        }
     }
 
     @Override
@@ -517,7 +561,7 @@ public final class IllusionistPower extends Power {
     }
 
     private static void releaseEntity(Entity entity) {
-        if (entity != null && !entity.isRemoved()) {
+        if (entity != null) {
             entity.setNoGravity(false);
         }
     }

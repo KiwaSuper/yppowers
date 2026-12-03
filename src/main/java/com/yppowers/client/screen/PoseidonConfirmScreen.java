@@ -11,6 +11,8 @@ import net.minecraft.text.Text;
 /** Clean confirmation dialog before triggering Poseidon's Ocean Sink Awakening. */
 @Environment(EnvType.CLIENT)
 public final class PoseidonConfirmScreen extends Screen {
+    private boolean responded = false;
+
     public PoseidonConfirmScreen() {
         super(Text.literal("Poseidon Awakening — Ocean Sink"));
     }
@@ -21,12 +23,25 @@ public final class PoseidonConfirmScreen extends Screen {
         int cx = this.width / 2;
         int cy = this.height / 2;
         this.addDrawableChild(ButtonWidget.builder(Text.literal("Confirm Ocean Sink"), b -> {
-            YPClientNetworking.sendPoseidonConfirm();
+            this.responded = true;
+            YPClientNetworking.sendPoseidonConfirm(true);
             this.close();
         }).dimensions(cx - 115, cy + 16, 110, 20).build());
 
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("Cancel"), b -> this.close())
-                .dimensions(cx + 5, cy + 16, 110, 20).build());
+        this.addDrawableChild(ButtonWidget.builder(Text.literal("Cancel"), b -> {
+            this.responded = true;
+            YPClientNetworking.sendPoseidonConfirm(false);
+            this.close();
+        }).dimensions(cx + 5, cy + 16, 110, 20).build());
+    }
+
+    @Override
+    public void close() {
+        if (!this.responded) {
+            this.responded = true;
+            YPClientNetworking.sendPoseidonConfirm(false);
+        }
+        super.close();
     }
 
     @Override

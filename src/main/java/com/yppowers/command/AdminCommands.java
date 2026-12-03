@@ -148,7 +148,10 @@ final class AdminCommands {
                 .then(CommandManager.literal("reload").executes(ctx -> {
                     YPConfig.load();
                     GlobalHealthSystem.applyAll(ctx.getSource().getServer());
+                    var store = com.yppowers.core.PlayerDataStore.get(ctx.getSource().getServer());
                     for (ServerPlayerEntity p : ctx.getSource().getServer().getPlayerManager().getPlayerList()) {
+                        var power = store.getPower(p);
+                        if (power != null) power.onConfigReload(p);
                         YPNetworking.syncHud(p);
                     }
                     ctx.getSource().sendFeedback(() -> Text.literal("Reloaded config/yppowers.json.").formatted(Formatting.GREEN), true);
@@ -199,6 +202,7 @@ final class AdminCommands {
                                     ItemStack stack = new ItemStack(YPItems.WEB_SLINGERS);
                                     stack.set(DataComponentTypes.CUSTOM_NAME,
                                             Text.literal("Web Slingers").formatted(Formatting.AQUA, Formatting.BOLD));
+                                    com.yppowers.system.SoulboundItemSystem.mark(stack, com.yppowers.core.PowerId.SPIDEY, "spidey_web_slingers");
                                     if (!target.giveItemStack(stack)) target.dropItem(stack, false);
                                     ctx.getSource().sendFeedback(() -> Text.literal("Gave Web Slingers to "
                                             + target.getName().getString()).formatted(Formatting.GREEN), true);

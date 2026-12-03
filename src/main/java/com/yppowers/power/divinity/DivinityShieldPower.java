@@ -81,6 +81,11 @@ public final class DivinityShieldPower extends Power {
     }
 
     @Override
+    public boolean isCancelOrDeactivateAction(ServerPlayerEntity player, AbilitySlot slot) {
+        return slot == AbilitySlot.PRIMARY && activeDomeTicks.containsKey(player.getUuid());
+    }
+
+    @Override
     public boolean canActivate(ServerPlayerEntity player, AbilitySlot slot) {
         if (activeDomeTicks.containsKey(player.getUuid())) return true; // allow manual cancel
         MinecraftServer server = player.getEntityWorld().getServer();
@@ -112,9 +117,10 @@ public final class DivinityShieldPower extends Power {
         activeDomeTicks.put(uuid, cfg.forcefieldDurationTicks);
         CooldownSystem.get(server).set(uuid, CD_DOME, cfg.forcefieldCooldownTicks);
         if (player.getEntityWorld() instanceof ServerWorld world) {
+            int radius = cfg.healRadius + (AwakeningSystem.isAwakened(server, uuid, PowerId.DIVINITY) ? 2 : 0);
             VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.BLOCK_BEACON_ACTIVATE, SoundCategory.PLAYERS, 1.0f, 1.2f);
-            VfxSystem.shockwave(world, ParticleTypes.END_ROD, ParticleTypes.ELECTRIC_SPARK, player.getEntityPos().add(0, 0.3, 0), cfg.healRadius, 36);
-            VfxSystem.dome(world, "spark", player.getEntityPos(), cfg.healRadius);
+            VfxSystem.shockwave(world, ParticleTypes.END_ROD, ParticleTypes.ELECTRIC_SPARK, player.getEntityPos().add(0, 0.3, 0), radius, 36);
+            VfxSystem.dome(world, "spark", player.getEntityPos(), radius);
         }
         player.sendMessage(Text.literal("Divinity Shield: ON").formatted(Formatting.GREEN), true);
     }
@@ -181,22 +187,23 @@ public final class DivinityShieldPower extends Power {
     }
 
     @Override
-    public float modifyIncomingDamage(ServerPlayerEntity player, DamageSource source, float amount) {
+    public float modifyPostMitigationDamage(ServerPlayerEntity player, DamageSource source, float mitigatedAmount) {
+        if (mitigatedAmount <= 0.0f) return mitigatedAmount;
         // Prevent infinite recursion when two Divinity Shield players reflect thorns back and forth!
         if (REFLECTING.get() || source.isOf(net.minecraft.entity.damage.DamageTypes.THORNS)) {
-            return amount;
+            return mitigatedAmount;
         }
         MinecraftServer server = player.getEntityWorld().getServer();
         boolean awakened = server != null && AwakeningSystem.isAwakened(server, player.getUuid(), PowerId.DIVINITY);
         double ratio = Math.max(YPConfig.get().powers.divinity.damageReflectRatio, awakened ? 0.40 : 0.0);
-        if (activeDomeTicks.containsKey(player.getUuid()) && amount > 0.0f) {
+        if (activeDomeTicks.containsKey(player.getUuid())) {
             double storeCap = awakened ? 18.0 : 14.0;
-            storedReflectDamage.merge(player.getUuid(), (double) amount * 0.5, (a, b) -> Math.min(storeCap, a + b));
+            storedReflectDamage.merge(player.getUuid(), (double) mitigatedAmount * 0.5, (a, b) -> Math.min(storeCap, a + b));
         }
         if (ratio > 0.0 && source.getAttacker() instanceof LivingEntity attacker
                 && CombatUtil.canHarm(player, attacker)
                 && player.getEntityWorld() instanceof ServerWorld world) {
-            float reflect = (float) (amount * ratio);
+            float reflect = (float) (mitigatedAmount * ratio);
             if (reflect > 0.05f) {
                 REFLECTING.set(Boolean.TRUE);
                 try {
@@ -206,7 +213,7 @@ public final class DivinityShieldPower extends Power {
                 }
             }
         }
-        return amount;
+        return mitigatedAmount;
     }
 
     @Override
@@ -215,7 +222,7 @@ public final class DivinityShieldPower extends Power {
         if (!(entity.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return false;
         if (com.yppowers.system.GraceSystem.isActive(world.getServer())) return false;
         AllianceSystem alliances = AllianceSystem.get(world.getServer());
-        int radius = YPConfig.get().powers.divinity.healRadius;
+        int baseRadius = YPConfig.get().powers.divinity.healRadius;
         Vec3d from = entity.getEntityPos();
         Vec3d to = from.add(movement);
 
@@ -226,6 +233,7 @@ public final class DivinityShieldPower extends Power {
             if (entity instanceof ProjectileEntity proj && proj.getOwner() instanceof ServerPlayerEntity owner
                     && alliances.isAlly(holder, owner)) continue;
 
+            int radius = baseRadius + (AwakeningSystem.isAwakened(world.getServer(), holder.getUuid(), PowerId.DIVINITY) ? 2 : 0);
             double r = radius + Math.max(0.0, entity.getWidth() * 0.5);
             double dFrom = from.distanceTo(holder.getEntityPos());
             double dTo = to.distanceTo(holder.getEntityPos());
@@ -240,6 +248,11 @@ public final class DivinityShieldPower extends Power {
         Entity target = ((EntityHitResult) hitResult).getEntity();
         if (!(target instanceof ServerPlayerEntity holder) || !activeDomeTicks.containsKey(holder.getUuid())) return false;
         if (projectile.getOwner() == holder) return false;
+        MinecraftServer server = holder.getEntityWorld().getServer();
+        if (server != null && projectile.getOwner() instanceof ServerPlayerEntity owner
+                && AllianceSystem.get(server).isAlly(holder, owner)) {
+            return false;
+        }
         projectile.setVelocity(projectile.getVelocity().multiply(-1.2));
         ((EntityVelocityAccessor) projectile).invokeYppowersScheduleVelocityUpdate();
         return true;

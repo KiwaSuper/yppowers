@@ -18,7 +18,7 @@ public final class YPConfig {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static volatile YPConfig instance = new YPConfig();
 
-    public int schemaVersion = 4;
+    public int schemaVersion = 5;
     public GeneralConfig general = new GeneralConfig();
     public EnergyConfig energy = new EnergyConfig();
     public CombatConfig combat = new CombatConfig();
@@ -58,13 +58,25 @@ public final class YPConfig {
                 YPPowersMod.LOGGER.warn("Could not read config at {}, falling back to defaults without overwriting file: {}", path, ex.getMessage());
             }
         }
-        loaded.schemaVersion = 4;
+        migrateSchema(loaded);
+        loaded.schemaVersion = 5;
         loaded.validate();
         instance = loaded;
         if (!parseFailed) {
             saveTo(loaded, path);
         }
         return loaded;
+    }
+
+    private static void migrateSchema(YPConfig config) {
+        if (config.schemaVersion == 4 && config.powers != null && config.powers.thor != null) {
+            if (config.powers.thor.maceDensityLevel == 3) {
+                config.powers.thor.maceDensityLevel = 5;
+            }
+            if (config.powers.thor.maceFireAspectLevel == 1) {
+                config.powers.thor.maceFireAspectLevel = 2;
+            }
+        }
     }
 
     public static synchronized void save() {

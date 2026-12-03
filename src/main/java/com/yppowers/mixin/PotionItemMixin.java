@@ -19,7 +19,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(Item.class)
 public abstract class PotionItemMixin {
-    @Inject(method = "finishUsing", at = @At("TAIL"))
+    @Inject(method = "finishUsing", at = @At("HEAD"))
     private void yppowers$startFireGodTrial(ItemStack stack, World world, LivingEntity user, CallbackInfoReturnable<ItemStack> cir) {
         if (!(world instanceof ServerWorld) || !(user instanceof ServerPlayerEntity player)) return;
         if (!stack.isOf(Items.POTION)) return;

@@ -1,10 +1,12 @@
 package com.yppowers.command;
 
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.yppowers.config.YPConfig;
 import com.yppowers.system.AllianceSystem;
 import com.yppowers.system.CombatTagSystem;
 import com.yppowers.system.CooldownSystem;
+import net.minecraft.command.CommandSource;
 import net.minecraft.command.argument.EntityArgumentType;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.command.CommandManager;
@@ -59,7 +61,8 @@ final class AllianceCommands {
                                 .executes(ctx -> {
                                     ServerPlayerEntity self = ctx.getSource().getPlayerOrThrow();
                                     ServerPlayerEntity sender = EntityArgumentType.getPlayer(ctx, "player");
-                                    if (!AllianceSystem.get(ctx.getSource().getServer()).declineInvite(self.getUuid(), sender.getUuid())) {
+                                    MinecraftServer server = ctx.getSource().getServer();
+                                    if (!AllianceSystem.get(server).declineInvite(self.getUuid(), sender.getUuid(), server.getTicks())) {
                                         ctx.getSource().sendError(Text.literal("No pending alliance invite from "
                                                 + sender.getName().getString() + ".").formatted(Formatting.RED));
                                         return 0;
@@ -71,22 +74,49 @@ final class AllianceCommands {
                                     return 1;
                                 })))
                 .then(CommandManager.literal("remove")
-                        .then(CommandManager.argument("player", EntityArgumentType.player())
+                        .then(CommandManager.argument("player", StringArgumentType.word())
+                                .suggests((ctx, builder) -> {
+                                    ServerPlayerEntity self = ctx.getSource().getPlayer();
+                                    if (self == null) return builder.buildFuture();
+                                    MinecraftServer server = ctx.getSource().getServer();
+                                    AllianceSystem alliances = AllianceSystem.get(server);
+                                    List<String> names = new ArrayList<>();
+                                    for (UUID allyId : alliances.getAllies(self.getUuid())) {
+                                        names.add(alliances.getDisplayName(server, allyId));
+                                    }
+                                    return CommandSource.suggestMatching(names, builder);
+                                })
                                 .executes(ctx -> {
                                     ServerPlayerEntity self = ctx.getSource().getPlayerOrThrow();
-                                    ServerPlayerEntity other = EntityArgumentType.getPlayer(ctx, "player");
-                                    if (blockInCombat(ctx.getSource(), self, self) || blockInCombat(ctx.getSource(), self, other)) return 0;
-                                    AllianceSystem alliances = AllianceSystem.get(ctx.getSource().getServer());
-                                    if (!alliances.isAlly(self, other)) {
-                                        ctx.getSource().sendError(Text.literal("You are not allied with "
-                                                + other.getName().getString() + ".").formatted(Formatting.RED));
+                                    String targetName = StringArgumentType.getString(ctx, "player");
+                                    MinecraftServer server = ctx.getSource().getServer();
+                                    AllianceSystem alliances = AllianceSystem.get(server);
+                                    ServerPlayerEntity onlineTarget = server.getPlayerManager().getPlayer(targetName);
+                                    UUID targetId = onlineTarget != null ? onlineTarget.getUuid()
+                                            : alliances.findAllyUuidByName(server, self.getUuid(), targetName);
+
+                                    if (self.getUuid().equals(targetId) || self.getName().getString().equalsIgnoreCase(targetName)) {
+                                        ctx.getSource().sendError(Text.literal("You cannot remove yourself from your alliances.").formatted(Formatting.RED));
                                         return 0;
                                     }
-                                    alliances.removeAlliance(self.getUuid(), other.getUuid());
-                                    ctx.getSource().sendFeedback(() -> Text.literal("Removed alliance with "
-                                            + other.getName().getString()).formatted(Formatting.YELLOW), false);
-                                    other.sendMessage(Text.literal(self.getName().getString()
-                                            + " removed their alliance with you.").formatted(Formatting.RED));
+                                    if (targetId == null || !alliances.getAllies(self.getUuid()).contains(targetId)) {
+                                        ctx.getSource().sendError(Text.literal("You are not allied with " + targetName + ".").formatted(Formatting.RED));
+                                        return 0;
+                                    }
+                                    if (blockInCombat(ctx.getSource(), self, self)
+                                            || (onlineTarget != null && blockInCombat(ctx.getSource(), self, onlineTarget))) {
+                                        return 0;
+                                    }
+                                    String displayName = onlineTarget != null
+                                            ? onlineTarget.getName().getString()
+                                            : alliances.getDisplayName(server, targetId);
+                                    alliances.removeAlliance(self.getUuid(), targetId);
+                                    ctx.getSource().sendFeedback(() -> Text.literal("Removed alliance with " + displayName)
+                                            .formatted(Formatting.YELLOW), false);
+                                    if (onlineTarget != null) {
+                                        onlineTarget.sendMessage(Text.literal(self.getName().getString()
+                                                + " removed their alliance with you.").formatted(Formatting.RED));
+                                    }
                                     return 1;
                                 })))
                 .then(CommandManager.literal("list")

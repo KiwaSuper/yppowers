@@ -81,6 +81,8 @@ public final class KitsunePower extends Power {
     private static final class FoxForm {
         final FoxEntity avatar;
         int ticksRemaining;
+        UUID pounceTargetId;
+        int pounceTicks;
 
         FoxForm(FoxEntity avatar, int ticksRemaining) {
             this.avatar = avatar;
@@ -125,6 +127,12 @@ public final class KitsunePower extends Power {
         return slot == AbilitySlot.PRIMARY || slot == AbilitySlot.PRIMARY_ALT
                 || slot == AbilitySlot.SECONDARY || slot == AbilitySlot.SECONDARY_ALT
                 || slot == AbilitySlot.ULTIMATE || slot == AbilitySlot.AWAKENING;
+    }
+
+    @Override
+    public boolean isCancelOrDeactivateAction(ServerPlayerEntity player, AbilitySlot slot) {
+        return (slot == AbilitySlot.AWAKENING && transformed.containsKey(player.getUuid()))
+                || (slot == AbilitySlot.PRIMARY_ALT && carriedEntities.containsKey(player.getUuid()));
     }
 
     @Override
@@ -253,6 +261,7 @@ public final class KitsunePower extends Power {
             fox.setInvulnerable(true);
             fox.setSilent(true);
             fox.setNoGravity(true);
+            fox.addCommandTag(com.yppowers.power.shadowarcher.ShadowArcherPower.DISGUISE_TAG);
             var scale = fox.getAttributeInstance(EntityAttributes.SCALE);
             if (scale != null) scale.setBaseValue(2.6);
             world.spawnEntity(fox);
@@ -277,7 +286,7 @@ public final class KitsunePower extends Power {
 
     private void endTransform(ServerPlayerEntity player, boolean notify) {
         Entity carried = carriedEntities.remove(player.getUuid());
-        if (carried != null && !carried.isRemoved()) {
+        if (carried != null) {
             carried.setNoGravity(false);
         }
         FoxForm form = transformed.remove(player.getUuid());
@@ -317,7 +326,7 @@ public final class KitsunePower extends Power {
         PowerConfigs.Kitsune cfg = YPConfig.get().powers.kitsune;
         Vec3d origin = player.getEyePos();
         Vec3d dir = CombatUtil.safeLook(player);
-        double maxRange = 24.0;
+        double maxRange = 16.0 * cfg.burstSpeed;
 
         VfxSystem.beam(world, ParticleTypes.SOUL_FIRE_FLAME, origin.add(dir), origin.add(dir.multiply(maxRange)), 22);
         Box area = player.getBoundingBox().stretch(dir.multiply(maxRange)).expand(1.4);
@@ -325,6 +334,7 @@ public final class KitsunePower extends Power {
             Vec3d delta = target.getBoundingBox().getCenter().subtract(origin);
             double dist = delta.length();
             if (dist > maxRange || dist < 0.1 || dir.dotProduct(delta.normalize()) < 0.95) continue;
+            if (!player.canSee(target)) continue;
             target.damage(world, world.getDamageSources().indirectMagic(player, player), (float) cfg.burstDamage);
             applyFoxfire(player, target);
         }
@@ -345,6 +355,7 @@ public final class KitsunePower extends Power {
             Vec3d delta = e.getBoundingBox().getCenter().subtract(origin);
             double dist = delta.length();
             if (dist > cfg.pounceRange || dist < 0.1 || dir.dotProduct(delta.normalize()) < 0.90) continue;
+            if (!player.canSee(e)) continue;
             if (dist * dist < bestDistSq) {
                 bestDistSq = dist * dist;
                 best = e;
@@ -354,15 +365,29 @@ public final class KitsunePower extends Power {
             Vec3d delta = best.getEntityPos().subtract(player.getEntityPos()).normalize();
             player.setVelocity(delta.multiply(1.5).add(0, 0.35, 0));
             ((EntityVelocityAccessor) player).invokeYppowersScheduleVelocityUpdate();
-            best.damage(world, world.getDamageSources().playerAttack(player), (float) cfg.pounceDamage);
-            applyFoxfire(player, best);
-            best.addVelocity(delta.multiply(cfg.pounceKnockback).add(0, 0.4, 0));
-            ((EntityVelocityAccessor) best).invokeYppowersScheduleVelocityUpdate();
+            if (player.getEntityPos().distanceTo(best.getEntityPos()) <= 4.5) {
+                hitPounceTarget(world, player, best, cfg);
+            } else {
+                FoxForm form = transformed.get(player.getUuid());
+                if (form != null) {
+                    form.pounceTargetId = best.getUuid();
+                    form.pounceTicks = 12;
+                }
+            }
         } else {
             player.setVelocity(dir.x * 1.1, 0.45, dir.z * 1.1);
             ((EntityVelocityAccessor) player).invokeYppowersScheduleVelocityUpdate();
         }
         CooldownSystem.get(world.getServer()).set(player.getUuid(), CD_POUNCE, cfg.pounceCooldownTicks);
+    }
+
+    private void hitPounceTarget(ServerWorld world, ServerPlayerEntity player, LivingEntity best, PowerConfigs.Kitsune cfg) {
+        Vec3d delta = best.getEntityPos().subtract(player.getEntityPos());
+        Vec3d pushDir = delta.lengthSquared() < 1.0e-4 ? CombatUtil.safeLook(player) : delta.normalize();
+        best.damage(world, world.getDamageSources().playerAttack(player), (float) cfg.pounceDamage);
+        applyFoxfire(player, best);
+        best.addVelocity(pushDir.multiply(cfg.pounceKnockback).add(0, 0.4, 0));
+        ((EntityVelocityAccessor) best).invokeYppowersScheduleVelocityUpdate();
     }
 
     private void foxfireDetonation(ServerPlayerEntity player) {
@@ -442,11 +467,24 @@ public final class KitsunePower extends Power {
             if (carried != null) {
                 if (carried.isRemoved() || !carried.isAlive() || carried.getEntityWorld() != player.getEntityWorld()) {
                     carriedEntities.remove(uuid);
-                    if (!carried.isRemoved()) carried.setNoGravity(false);
+                    carried.setNoGravity(false);
                 } else {
                     Vec3d holdPos = player.getEntityPos().add(0, 2.2, 0);
                     carried.requestTeleport(holdPos.x, holdPos.y, holdPos.z);
                     carried.fallDistance = 0.0f;
+                }
+            }
+            if (form.pounceTicks > 0 && form.pounceTargetId != null && player.getEntityWorld() instanceof ServerWorld sw) {
+                form.pounceTicks--;
+                Entity targetEntity = sw.getEntity(form.pounceTargetId);
+                if (targetEntity instanceof LivingEntity living && living.isAlive()
+                        && CombatUtil.canHarm(player, living)
+                        && player.getEntityPos().distanceTo(living.getEntityPos()) <= 3.8) {
+                    hitPounceTarget(sw, player, living, YPConfig.get().powers.kitsune);
+                    form.pounceTicks = 0;
+                    form.pounceTargetId = null;
+                } else if (form.pounceTicks <= 0) {
+                    form.pounceTargetId = null;
                 }
             }
         }

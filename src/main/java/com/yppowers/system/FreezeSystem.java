@@ -3,8 +3,11 @@ package com.yppowers.system;
 import com.yppowers.network.YPNetworking;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.registry.RegistryKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.World;
 
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -17,6 +20,8 @@ import java.util.UUID;
  * (Time Stop, Serious Punch stun, Ice Emperor Absolute Zero / Ice Meteor, Poseidon Tsunami stun).
  */
 public final class FreezeSystem {
+    public record FrozenAnchor(RegistryKey<World> worldKey, double x, double y, double z, float yaw, float pitch) {}
+
     public enum Source {
         TIME_STOP(true, true),
         SERIOUS_PUNCH(false, false),
@@ -34,21 +39,35 @@ public final class FreezeSystem {
 
     private static final Map<UUID, EnumMap<Source, Integer>> FROZEN = new HashMap<>();
     private static final Map<UUID, Integer> SYNCED_PLAYER_ENTITY_IDS = new HashMap<>();
+    private static final Map<UUID, FrozenAnchor> FROZEN_ANCHORS = new HashMap<>();
 
     private FreezeSystem() {}
 
     public static void freeze(Entity entity, Source source, int ticks) {
         if (entity == null || source == null || ticks <= 0) return;
+        boolean wasFrozen = isFrozen(entity.getUuid());
         boolean hadVisual = hasVisualFreeze(entity.getUuid());
         EnumMap<Source, Integer> map = FROZEN.computeIfAbsent(entity.getUuid(), ignored -> new EnumMap<>(Source.class));
         map.merge(source, ticks, Math::max);
 
-        if (entity instanceof ServerPlayerEntity player && !hadVisual && source.applyFrozenVisualTint) {
-            SYNCED_PLAYER_ENTITY_IDS.put(player.getUuid(), player.getId());
-            if (player.getEntityWorld().getServer() != null) {
-                YPNetworking.broadcastTimeStopVisual(player.getEntityWorld().getServer(), player.getId(), true);
+        if (entity instanceof ServerPlayerEntity player) {
+            if (!wasFrozen) {
+                FROZEN_ANCHORS.put(player.getUuid(), new FrozenAnchor(
+                        player.getEntityWorld().getRegistryKey(),
+                        player.getX(), player.getY(), player.getZ(),
+                        player.getYaw(), player.getPitch()));
+            }
+            if (!hadVisual && source.applyFrozenVisualTint) {
+                SYNCED_PLAYER_ENTITY_IDS.put(player.getUuid(), player.getId());
+                if (player.getEntityWorld().getServer() != null) {
+                    YPNetworking.broadcastTimeStopVisual(player.getEntityWorld().getServer(), player.getId(), true);
+                }
             }
         }
+    }
+
+    public static FrozenAnchor getAnchor(UUID uuid) {
+        return uuid == null ? null : FROZEN_ANCHORS.get(uuid);
     }
 
     public static void unfreeze(Entity entity, Source source) {
@@ -61,7 +80,10 @@ public final class FreezeSystem {
         if (map == null) return;
         boolean hadVisual = hasVisualFreeze(uuid);
         map.remove(source);
-        if (map.isEmpty()) FROZEN.remove(uuid);
+        if (map.isEmpty()) {
+            FROZEN.remove(uuid);
+            FROZEN_ANCHORS.remove(uuid);
+        }
         if (hadVisual && !hasVisualFreeze(uuid)) {
             Integer entityId = SYNCED_PLAYER_ENTITY_IDS.remove(uuid);
             if (entityId != null && server != null) {
@@ -77,7 +99,10 @@ public final class FreezeSystem {
             UUID uuid = entry.getKey();
             boolean hadVisual = hasVisualFreeze(uuid);
             entry.getValue().remove(source);
-            if (entry.getValue().isEmpty()) it.remove();
+            if (entry.getValue().isEmpty()) {
+                it.remove();
+                FROZEN_ANCHORS.remove(uuid);
+            }
             if (hadVisual && !hasVisualFreeze(uuid)) {
                 Integer entityId = SYNCED_PLAYER_ENTITY_IDS.remove(uuid);
                 if (entityId != null && server != null) {
@@ -137,11 +162,33 @@ public final class FreezeSystem {
                 else srcEntry.setValue(next);
             }
 
-            if (map.isEmpty()) it.remove();
+            if (map.isEmpty()) {
+                it.remove();
+                FROZEN_ANCHORS.remove(uuid);
+            }
             if (hadVisual && !hasVisualFreeze(uuid)) {
                 Integer entityId = SYNCED_PLAYER_ENTITY_IDS.remove(uuid);
                 if (entityId != null && server != null) {
                     YPNetworking.broadcastTimeStopVisual(server, entityId, false);
+                }
+            }
+        }
+
+        if (server != null && !FROZEN_ANCHORS.isEmpty()) {
+            for (UUID uuid : FROZEN.keySet()) {
+                ServerPlayerEntity player = server.getPlayerManager().getPlayer(uuid);
+                if (player == null || !player.isAlive()) continue;
+                FrozenAnchor anchor = FROZEN_ANCHORS.get(uuid);
+                if (anchor == null) continue;
+                player.setVelocity(Vec3d.ZERO);
+                ((com.yppowers.mixin.EntityVelocityAccessor) player).invokeYppowersScheduleVelocityUpdate();
+                if (player.getEntityWorld().getRegistryKey().equals(anchor.worldKey())) {
+                    double dx = player.getX() - anchor.x();
+                    double dy = player.getY() - anchor.y();
+                    double dz = player.getZ() - anchor.z();
+                    if (dx * dx + dy * dy + dz * dz > 0.0025) {
+                        player.networkHandler.requestTeleport(anchor.x(), anchor.y(), anchor.z(), anchor.yaw(), anchor.pitch());
+                    }
                 }
             }
         }
@@ -157,6 +204,7 @@ public final class FreezeSystem {
         if (uuid == null) return;
         boolean hadVisual = hasVisualFreeze(uuid);
         FROZEN.remove(uuid);
+        FROZEN_ANCHORS.remove(uuid);
         Integer entityId = SYNCED_PLAYER_ENTITY_IDS.remove(uuid);
         if (hadVisual && entityId != null && server != null) {
             YPNetworking.broadcastTimeStopVisual(server, entityId, false);
@@ -171,10 +219,12 @@ public final class FreezeSystem {
         }
         FROZEN.clear();
         SYNCED_PLAYER_ENTITY_IDS.clear();
+        FROZEN_ANCHORS.clear();
     }
 
     public static void clearAll() {
         FROZEN.clear();
         SYNCED_PLAYER_ENTITY_IDS.clear();
+        FROZEN_ANCHORS.clear();
     }
 }

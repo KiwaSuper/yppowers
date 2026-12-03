@@ -25,11 +25,12 @@ public final class ShadowArcherClientInput {
     public static void tick(MinecraftClient client) {
         if (!ClientState.shadowArcherMorphed || client.player == null || client.world == null
                 || ClientState.shadowArcherDisguiseEntityId < 0) return;
-        repairCrosshair(client);
         tickWallClimb(client);
     }
 
-    private static void repairCrosshair(MinecraftClient client) {
+    public static void repairCrosshair(MinecraftClient client) {
+        if (!ClientState.shadowArcherMorphed || client.player == null || client.world == null
+                || ClientState.shadowArcherDisguiseEntityId < 0) return;
         HitResult current = client.crosshairTarget;
         int disguiseId = ClientState.shadowArcherDisguiseEntityId;
         if (!(current instanceof EntityHitResult hit) || hit.getEntity().getId() != disguiseId) return;
@@ -50,7 +51,7 @@ public final class ShadowArcherClientInput {
         double bestDist = Double.MAX_VALUE;
         Box search = player.getBoundingBox().stretch(look.multiply(reach)).expand(1.0);
         for (Entity cand : client.world.getOtherEntities(player, search,
-                e -> e.getId() != disguiseId && e.isAlive() && !e.isSpectator() && e instanceof LivingEntity)) {
+                e -> e.getId() != disguiseId && e.isAlive() && !e.isSpectator() && e.canHit())) {
             Optional<Vec3d> point = cand.getBoundingBox().expand(cand.getTargetingMargin()).raycast(eye, end);
             if (point.isEmpty()) continue;
             double d = point.get().distanceTo(eye);

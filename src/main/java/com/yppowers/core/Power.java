@@ -155,6 +155,25 @@ public abstract class Power {
     public void onServerStopping(MinecraftServer server) {}
     public void onServerStopped(MinecraftServer server) {}
 
+    /** Called after {@code /yp config reload} for online players with this power. */
+    public void onConfigReload(ServerPlayerEntity player) {}
+
+    /**
+     * Called when an online player toggles Grimoire of Light skillset ON.
+     * Cleans up transient modifiers/abilities without stripping soulbound items.
+     */
+    public void onGrimoireSuspend(ServerPlayerEntity player) {
+        onDisconnect(player);
+    }
+
+    /** Called when an online player toggles Grimoire of Light skillset OFF. */
+    public void onGrimoireResume(ServerPlayerEntity player) {}
+
+    /** Whether triggering {@code slot} right now is a free cancel/deactivation action (allowed while Bleeding). */
+    public boolean isCancelOrDeactivateAction(ServerPlayerEntity player, AbilitySlot slot) {
+        return false;
+    }
+
     // -------------------------------------------------------------------------
     // Combat, movement & interaction hooks
     // -------------------------------------------------------------------------

@@ -144,6 +144,7 @@ public final class StickOfDeletionPower extends Power {
         if (!(target instanceof LivingEntity) || !CombatUtil.canHarm(attacker, target)) return;
         MinecraftServer server = attacker.getEntityWorld().getServer();
         if (server == null) return;
+        if (com.yppowers.system.EnergySystem.get(server).isBleeding(attacker.getUuid())) return;
 
         CooldownSystem cds = CooldownSystem.get(server);
         if (cds.isOnCooldown(attacker.getUuid(), CD_LAUNCH)) return;

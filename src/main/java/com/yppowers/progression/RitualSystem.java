@@ -55,9 +55,15 @@ public final class RitualSystem {
     }
 
     public static boolean isAwakeningUnlocked(MinecraftServer server, UUID playerId, PowerId powerId) {
-        if (server == null || playerId == null || powerId == null) return false;
+        if (server == null) return false;
+        return isAwakeningUnlocked(RitualStore.get(server), playerId, powerId);
+    }
+
+    public static boolean isAwakeningUnlocked(RitualStore store, UUID playerId, PowerId powerId) {
+        if (playerId == null || powerId == null) return false;
+        if (!YPConfig.get().rituals.enabled) return true;
         if (TestModeSystem.isEnabled(playerId)) return true;
-        return RitualStore.get(server).isAwakeningUnlocked(playerId, powerId);
+        return store != null && store.isAwakeningUnlocked(playerId, powerId);
     }
 
     public static boolean complete(ServerPlayerEntity player, PowerId powerId) {
@@ -66,7 +72,10 @@ public final class RitualSystem {
         MinecraftServer server = player.getEntityWorld().getServer();
         if (!RitualStore.get(server).markRitualComplete(player.getUuid(), powerId)) return false;
 
-        player.sendMessage(Text.literal("RITUAL COMPLETE! Awakening unlocked for " + powerId.displayName() + " (Press Shift+V)!")
+        var power = com.yppowers.core.PowerRegistry.get(powerId);
+        String suffix = (power != null && (power.hasActiveAwakening() || power.supportsSlot(player, com.yppowers.core.AbilitySlot.AWAKENING)))
+                ? " (Press Shift+V)!" : " (Active passively!)";
+        player.sendMessage(Text.literal("RITUAL COMPLETE! Awakening unlocked for " + powerId.displayName() + suffix)
                 .formatted(Formatting.GOLD, Formatting.BOLD), false);
         if (player.getEntityWorld() instanceof ServerWorld world) {
             VfxSystem.risingHelix(world, ParticleTypes.TOTEM_OF_UNDYING, player.getEntityPos(), 1.3, 2.8, 28);

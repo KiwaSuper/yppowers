@@ -455,17 +455,17 @@ public final class PowerConfigs {
         public int riptideMinChargeTicks = 8;
         public double riptideStrength = 2.4;
         public boolean lightningOnHit = true;
-        public int maceDensityLevel = 3;
+        public int maceDensityLevel = 5;
         public int maceWindBurstLevel = 1;
-        public int maceFireAspectLevel = 1;
+        public int maceFireAspectLevel = 2;
         public int maceUnbreakingLevel = 3;
 
         void validate() {
             riptideMinChargeTicks = ConfigMath.clamp(riptideMinChargeTicks, 0, 1200, 8);
             riptideStrength = ConfigMath.clamp(riptideStrength, 0.1, 10.0, 2.4);
-            maceDensityLevel = ConfigMath.clamp(maceDensityLevel, 0, 10, 3);
+            maceDensityLevel = ConfigMath.clamp(maceDensityLevel, 0, 10, 5);
             maceWindBurstLevel = ConfigMath.clamp(maceWindBurstLevel, 0, 5, 1);
-            maceFireAspectLevel = ConfigMath.clamp(maceFireAspectLevel, 0, 5, 1);
+            maceFireAspectLevel = ConfigMath.clamp(maceFireAspectLevel, 0, 5, 2);
             maceUnbreakingLevel = ConfigMath.clamp(maceUnbreakingLevel, 0, 10, 3);
         }
     }

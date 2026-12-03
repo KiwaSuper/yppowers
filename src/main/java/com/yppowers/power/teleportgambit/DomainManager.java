@@ -96,12 +96,16 @@ public final class DomainManager {
 
     private static final class DomainSession {
         final UUID ownerId;
+        final int slotIndex;
+        final int centerX;
         final Map<UUID, SavedLocation> origins = new HashMap<>();
         final Set<UUID> visitors = new HashSet<>();
         int ticksRemaining = 20 * 45; // 45 seconds domain fight
 
-        DomainSession(UUID ownerId) {
+        DomainSession(UUID ownerId, int slotIndex) {
             this.ownerId = ownerId;
+            this.slotIndex = slotIndex;
+            this.centerX = slotIndex * 256;
         }
     }
 
@@ -122,6 +126,14 @@ public final class DomainManager {
     private final Map<UUID, Charge> charges = new HashMap<>();
     private final Map<UUID, DomainSession> sessions = new HashMap<>();
     private final Map<UUID, UUID> sessionOwnerByMember = new HashMap<>();
+    private final Set<Integer> usedSlots = new HashSet<>();
+
+    private int allocateSlotIndex() {
+        int slot = 0;
+        while (usedSlots.contains(slot)) slot++;
+        usedSlots.add(slot);
+        return slot;
+    }
 
     boolean isBusy(UUID playerId) {
         return charges.containsKey(playerId) || sessions.containsKey(playerId);
@@ -135,21 +147,26 @@ public final class DomainManager {
         return sessions.containsKey(playerId);
     }
 
-    void beginCharge(ServerPlayerEntity caster) {
-        if (!(caster.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+    boolean canBeginCharge(ServerPlayerEntity caster) {
+        if (!(caster.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return false;
         if (world.getRegistryKey().equals(DOMAIN_KEY) || sessionOwnerByMember.containsKey(caster.getUuid())) {
             caster.sendMessage(Text.literal("Cannot expand Pocket Domain while already inside a Pocket Domain.").formatted(Formatting.RED), true);
-            return;
+            return false;
         }
         if (world.getRegistryKey().equals(com.yppowers.power.timewarper.TimeDomainManager.TIME_DOMAIN_KEY)) {
             caster.sendMessage(Text.literal("Cannot expand Pocket Domain inside Time Domain.").formatted(Formatting.RED), true);
-            return;
+            return false;
         }
-        ServerWorld domain = world.getServer().getWorld(DOMAIN_KEY);
-        if (domain == null) {
+        if (world.getServer().getWorld(DOMAIN_KEY) == null) {
             caster.sendMessage(Text.literal("Pocket Domain dimension is unavailable.").formatted(Formatting.RED), true);
-            return;
+            return false;
         }
+        return true;
+    }
+
+    void beginCharge(ServerPlayerEntity caster) {
+        if (!canBeginCharge(caster)) return;
+        ServerWorld world = (ServerWorld) caster.getEntityWorld();
         PowerConfigs.TeleportGambit cfg = YPConfig.get().powers.teleportGambit;
         BlockPos feet = caster.getBlockPos();
         // Place protective charge frame ring using TempBlockSystem
@@ -217,15 +234,15 @@ public final class DomainManager {
     private void openDomain(MinecraftServer server, ServerPlayerEntity owner, Charge c) {
         ServerWorld domain = server.getWorld(DOMAIN_KEY);
         if (domain == null) return;
-        DomainPlatformBuilder.ensureArenaBuilt(domain);
+        DomainSession session = new DomainSession(owner.getUuid(), allocateSlotIndex());
+        DomainPlatformBuilder.ensureArenaBuilt(domain, session.centerX, 0);
 
-        DomainSession session = new DomainSession(owner.getUuid());
         SavedLocation ownerOrigin = capture(owner);
         session.origins.put(owner.getUuid(), ownerOrigin);
         savePendingReturn(server, owner.getUuid(), ownerOrigin);
         sessionOwnerByMember.put(owner.getUuid(), owner.getUuid());
 
-        owner.teleport(domain, 0.5, DomainPlatformBuilder.FLOOR_Y + 1.0, 0.5, Set.of(), owner.getYaw(), owner.getPitch(), true);
+        owner.teleport(domain, session.centerX + 0.5, DomainPlatformBuilder.FLOOR_Y + 1.0, 0.5, Set.of(), owner.getYaw(), owner.getPitch(), true);
         applyOwnerBoosts(owner);
 
         int idx = 0;
@@ -241,15 +258,16 @@ public final class DomainManager {
             double angle = (Math.PI * 2.0 * idx++) / 6.0;
             double x = Math.cos(angle) * 14.0;
             double z = Math.sin(angle) * 14.0;
-            p.teleport(domain, x + 0.5, DomainPlatformBuilder.FLOOR_Y + 1.0, z + 0.5, Set.of(), p.getYaw(), p.getPitch(), true);
+            p.teleport(domain, session.centerX + x + 0.5, DomainPlatformBuilder.FLOOR_Y + 1.0, z + 0.5, Set.of(), p.getYaw(), p.getPitch(), true);
             p.sendMessage(Text.literal("Pulled into " + owner.getName().getString() + "'s Pocket Domain!").formatted(Formatting.LIGHT_PURPLE, Formatting.BOLD), true);
         }
 
         sessions.put(owner.getUuid(), session);
-        VfxSystem.playSound(domain, new Vec3d(0, DomainPlatformBuilder.FLOOR_Y + 1, 0), SoundEvents.ENTITY_ENDER_DRAGON_GROWL, SoundCategory.PLAYERS, 1.0f, 0.8f);
+        VfxSystem.playSound(domain, new Vec3d(session.centerX, DomainPlatformBuilder.FLOOR_Y + 1, 0), SoundEvents.ENTITY_ENDER_DRAGON_GROWL, SoundCategory.PLAYERS, 1.0f, 0.8f);
     }
 
     private void closeSession(MinecraftServer server, DomainSession session) {
+        usedSlots.remove(session.slotIndex);
         for (Map.Entry<UUID, SavedLocation> entry : session.origins.entrySet()) {
             UUID id = entry.getKey();
             sessionOwnerByMember.remove(id);
@@ -279,7 +297,15 @@ public final class DomainManager {
             removeOwnerBoosts(player);
             clearPendingReturn(server, player.getUuid());
             closeSession(server, s);
-        } else if (!sessionOwnerByMember.containsKey(player.getUuid())) {
+        } else {
+            UUID ownerId = sessionOwnerByMember.remove(player.getUuid());
+            if (ownerId != null) {
+                DomainSession s = sessions.get(ownerId);
+                if (s != null) {
+                    s.origins.remove(player.getUuid());
+                    s.visitors.remove(player.getUuid());
+                }
+            }
             clearPendingReturn(server, player.getUuid());
         }
     }
@@ -289,10 +315,11 @@ public final class DomainManager {
         if (server == null) return;
         UUID ownerId = sessionOwnerByMember.get(newPlayer.getUuid());
         if (ownerId != null && sessions.containsKey(ownerId) && !ownerId.equals(newPlayer.getUuid())) {
-            // Pull visitor back in if Domain is still active
+            // Pull visitor back in if still linked to an active Domain session
+            DomainSession s = sessions.get(ownerId);
             ServerWorld domain = server.getWorld(DOMAIN_KEY);
-            if (domain != null) {
-                newPlayer.teleport(domain, 10.5, DomainPlatformBuilder.FLOOR_Y + 1.0, 0.5, Set.of(), newPlayer.getYaw(), newPlayer.getPitch(), true);
+            if (domain != null && s != null) {
+                newPlayer.teleport(domain, s.centerX + 10.5, DomainPlatformBuilder.FLOOR_Y + 1.0, 0.5, Set.of(), newPlayer.getYaw(), newPlayer.getPitch(), true);
             }
             return;
         }
@@ -311,6 +338,7 @@ public final class DomainManager {
         sessions.clear();
         charges.clear();
         sessionOwnerByMember.clear();
+        usedSlots.clear();
     }
 
     private void restorePendingIfOutsideSession(MinecraftServer server, ServerPlayerEntity player) {

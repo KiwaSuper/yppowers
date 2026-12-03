@@ -3,6 +3,7 @@ package com.yppowers.mixin;
 import com.yppowers.config.YPConfig;
 import com.yppowers.item.ThorMaceHook;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.MovementType;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
@@ -66,8 +67,10 @@ public abstract class ThorMaceItemMixin {
     private static void yppowers$launchRiptide(World world, PlayerEntity player, ItemStack stack) {
         float strength = (float) YPConfig.get().powers.thor.riptideStrength;
         Vec3d look = player.getRotationVec(1.0f);
+        if (player.isOnGround()) {
+            player.move(MovementType.SELF, new Vec3d(0.0, 1.1999999F, 0.0));
+        }
         player.setVelocity(look.x * strength, look.y * strength, look.z * strength);
-        player.velocityDirty = true;
         player.useRiptide(20, 11.0f, stack);
         world.playSoundFromEntity(
                 null,

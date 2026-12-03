@@ -105,7 +105,7 @@ public final class YPKeybinds {
         while (client.options.jumpKey.wasPressed()) {
             long now = System.currentTimeMillis();
             if (lastJumpPressMs != 0L && now - lastJumpPressMs <= 350L) {
-                if ((ClientState.hasPower(PowerId.BOOTS_SKY) || ClientState.hud.grimoireSkillsetActive())) {
+                if (ClientState.hasPower(PowerId.BOOTS_SKY) && !ClientState.hud.grimoireSkillsetActive()) {
                     YPClientNetworking.sendTrigger(AbilitySlot.DOUBLE_JUMP);
                 }
                 lastJumpPressMs = 0L;

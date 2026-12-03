@@ -1,6 +1,9 @@
 package com.yppowers.mixin;
 
 import com.yppowers.artifact.ArtifactSpawnSystem;
+import com.yppowers.item.ItemMarkerUtil;
+import com.yppowers.system.SoulboundItemSystem;
+import net.minecraft.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.inventory.Inventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.screen.slot.Slot;
@@ -18,6 +21,13 @@ public abstract class SlotMixin {
     @Inject(method = "canInsert", at = @At("HEAD"), cancellable = true)
     private void yppowers$blockArtifactStorage(ItemStack stack, CallbackInfoReturnable<Boolean> cir) {
         if (ArtifactSpawnSystem.isArtifact(stack) && !ArtifactSpawnSystem.isAllowedStorageInventory(this.inventory)) {
+            cir.setReturnValue(false);
+            return;
+        }
+        if (SoulboundItemSystem.isSoulbound(stack) && !ArtifactSpawnSystem.isAllowedStorageInventory(this.inventory)) {
+            if (ItemMarkerUtil.hasFlag(stack, "YPInfiniteFuel") && this.inventory instanceof AbstractFurnaceBlockEntity) {
+                return;
+            }
             cir.setReturnValue(false);
         }
     }

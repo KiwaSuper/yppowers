@@ -321,6 +321,13 @@ public final class FireGodPower extends Power {
 
     @Override
     public void onPlayerTick(ServerPlayerEntity player) {
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server != null && GraceSystem.isActive(server)) {
+            if (WITHER_FORM_TICKS.containsKey(player.getUuid())) {
+                endWitherForm(player);
+            }
+            return;
+        }
         if (player.isOnFire()) player.extinguish();
         StatusEffectInstance fireRes = player.getStatusEffect(StatusEffects.FIRE_RESISTANCE);
         if (fireRes == null || (fireRes.getAmplifier() == 0 && fireRes.getDuration() <= 10)) {
@@ -329,8 +336,7 @@ public final class FireGodPower extends Power {
 
         Integer wt = WITHER_FORM_TICKS.get(player.getUuid());
         if (wt != null) {
-            MinecraftServer server = player.getEntityWorld().getServer();
-            if (server == null || GraceSystem.isActive(server) || !player.isAlive()) {
+            if (server == null || !player.isAlive()) {
                 endWitherForm(player);
                 return;
             }

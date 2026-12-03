@@ -50,7 +50,7 @@ public final class YPPowersGuideScreen extends Screen {
         int left = (this.width - panelW) / 2;
         int top = Math.max(18, (this.height - 256) / 2);
 
-        int tabW = Math.max(90, (panelW - 68) / 3);
+        int tabW = Math.min(120, Math.max(56, (panelW - 68) / 3));
         ButtonWidget ritualTab = ButtonWidget.builder(Text.literal("Power & Rituals"), b -> {
             this.activeTab = Tab.POWER_RITUALS;
             this.init();
@@ -84,33 +84,42 @@ public final class YPPowersGuideScreen extends Screen {
 
     private void initRitualsTab(int left, int startY, int panelW) {
         PowerId assigned = ClientState.currentPower();
-        int btnY = startY + 148;
-        if (assigned != null) {
-            this.addDrawableChild(ButtonWidget.builder(
-                    Text.literal("Activate Awakening [" + YPKeybinds.getBoundKeyLabel(AbilitySlot.AWAKENING) + "]"), b -> {
-                        YPClientNetworking.sendTrigger(AbilitySlot.AWAKENING);
-                        this.close();
-                    }).dimensions(left + 10, btnY, 190, 20).build());
+        int btnY = startY + 168;
+        if (assigned == null) return;
 
-            if (assigned == PowerId.SHADOW_ARCHER) {
-                this.addDrawableChild(ButtonWidget.builder(Text.literal("Open Morph Selector"), b -> YPClientNetworking.openMorphScreen())
-                        .dimensions(left + 210, btnY, 150, 20).build());
-            } else if (assigned == PowerId.ICE_EMPEROR) {
-                this.addDrawableChild(ButtonWidget.builder(Text.literal("Cycle Ice Form"), b -> {
-                    YPClientNetworking.sendTrigger(AbilitySlot.PRIMARY_ALT);
-                    this.close();
-                }).dimensions(left + 210, btnY, 150, 20).build());
-            } else if (assigned == PowerId.SPIRIT_CHANNELER) {
-                this.addDrawableChild(ButtonWidget.builder(Text.literal("Cycle Spirit"), b -> {
-                    YPClientNetworking.sendTrigger(AbilitySlot.PRIMARY_ALT);
-                    this.close();
-                }).dimensions(left + 210, btnY, 150, 20).build());
-            } else if (assigned == PowerId.TIME_WARPER) {
-                this.addDrawableChild(ButtonWidget.builder(Text.literal("Switch Form"), b -> {
-                    YPClientNetworking.sendTrigger(AbilitySlot.PRIMARY_ALT);
-                    this.close();
-                }).dimensions(left + 210, btnY, 150, 20).build());
-            }
+        int nextX = left + 10;
+        int availW = Math.max(100, panelW - 20);
+        boolean showAwake = ClientState.hud.hasActiveAwakening() && !ClientState.hud.grimoireSkillsetActive();
+        if (showAwake) {
+            String label = "Activate Awakening [" + YPKeybinds.getBoundKeyLabel(AbilitySlot.AWAKENING) + "]";
+            int btnW = Math.min(190, (availW - 8) / 2 + 16);
+            this.addDrawableChild(ButtonWidget.builder(Text.literal(label), b -> {
+                YPClientNetworking.sendTrigger(AbilitySlot.AWAKENING);
+                this.close();
+            }).dimensions(nextX, btnY, btnW, 20).build());
+            nextX += btnW + 8;
+            availW -= btnW + 8;
+        }
+
+        int secW = Math.min(150, Math.max(80, availW));
+        if (assigned == PowerId.SHADOW_ARCHER) {
+            this.addDrawableChild(ButtonWidget.builder(Text.literal("Open Morph Selector"), b -> YPClientNetworking.openMorphScreen())
+                    .dimensions(nextX, btnY, secW, 20).build());
+        } else if (assigned == PowerId.ICE_EMPEROR) {
+            this.addDrawableChild(ButtonWidget.builder(Text.literal("Cycle Ice Form"), b -> {
+                YPClientNetworking.sendTrigger(AbilitySlot.PRIMARY_ALT);
+                this.close();
+            }).dimensions(nextX, btnY, secW, 20).build());
+        } else if (assigned == PowerId.SPIRIT_CHANNELER) {
+            this.addDrawableChild(ButtonWidget.builder(Text.literal("Cycle Spirit"), b -> {
+                YPClientNetworking.sendTrigger(AbilitySlot.PRIMARY_ALT);
+                this.close();
+            }).dimensions(nextX, btnY, secW, 20).build());
+        } else if (assigned == PowerId.TIME_WARPER) {
+            this.addDrawableChild(ButtonWidget.builder(Text.literal("Switch Form"), b -> {
+                YPClientNetworking.sendTrigger(AbilitySlot.PRIMARY_ALT);
+                this.close();
+            }).dimensions(nextX, btnY, secW, 20).build());
         }
     }
 
@@ -275,18 +284,26 @@ public final class YPPowersGuideScreen extends Screen {
 
         String awakeStatus = !snap.awakeningUnlocked()
                 ? "LOCKED (Complete your Ritual to unlock)"
+                : (!snap.hasActiveAwakening()
+                ? "UNLOCKED (PASSIVE)"
                 : (snap.awakeningCooldownTicks() > 0
                 ? "UNLOCKED — Cooldown: " + CooldownSystem.formatSeconds(snap.awakeningCooldownTicks())
-                : "UNLOCKED & READY [" + YPKeybinds.getBoundKeyLabel(AbilitySlot.AWAKENING) + "]");
+                : "UNLOCKED & READY [" + YPKeybinds.getBoundKeyLabel(AbilitySlot.AWAKENING) + "]"));
         int awakeColor = !snap.awakeningUnlocked() ? 0xFFFF8866 : (snap.awakeningCooldownTicks() > 0 ? 0xFFFFCC66 : 0xFF66FF99);
-        context.drawText(this.textRenderer, "Awakening: " + awakeStatus, x + 12, cy, awakeColor, true);
-        cy += 16;
+        for (OrderedText line : this.textRenderer.wrapLines(Text.literal("Awakening: " + awakeStatus), w - 24)) {
+            context.drawText(this.textRenderer, line, x + 12, cy, awakeColor, true);
+            cy += 11;
+        }
+        cy += 5;
 
         String grimoireStatus = snap.grimoireSkillsetActive()
                 ? "ACTIVE (Normal power abilities locked; press " + YPKeybinds.getBoundKeyLabel(AbilitySlot.AWAKENING) + " to exit)"
                 : "Inactive (hold Grimoire & press " + YPKeybinds.getBoundKeyLabel(AbilitySlot.AWAKENING) + ")";
-        context.drawText(this.textRenderer, "Grimoire of Light: " + grimoireStatus, x + 12, cy, 0xFFFFE066, true);
-        cy += 16;
+        for (OrderedText line : this.textRenderer.wrapLines(Text.literal("Grimoire of Light: " + grimoireStatus), w - 24)) {
+            context.drawText(this.textRenderer, line, x + 12, cy, 0xFFFFE066, true);
+            cy += 11;
+        }
+        cy += 5;
 
         if (snap.graceActive()) {
             context.drawText(this.textRenderer, "GRACE PERIOD ACTIVE — Abilities & PvP are paused.", x + 12, cy, 0xFFFFD54F, true);

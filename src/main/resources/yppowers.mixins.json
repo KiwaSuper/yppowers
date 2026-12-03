@@ -20,6 +20,7 @@
     "ProjectileEntityMixin",
     "ServerPlayerEntityMixin",
     "ServerPlayerInteractionManagerMixin",
+    "ServerPlayNetworkHandlerMixin",
     "ServerWorldMixin",
     "SlotMixin",
     "ThorMaceItemMixin"
@@ -30,6 +31,7 @@
     "client.FrozenPlayerRenderMixin",
     "client.HudOverlayMixin",
     "client.ShadowArcherCameraMixin",
+    "client.ShadowArcherCrosshairMixin",
     "client.ShadowArcherFirstPersonDisguiseMixin",
     "client.ShadowArcherThirdPersonCameraMixin",
     "client.TimeCloneRenderStateMixin",

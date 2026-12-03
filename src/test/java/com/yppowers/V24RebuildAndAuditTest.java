@@ -6,9 +6,12 @@ import com.yppowers.core.AbilitySlot;
 import com.yppowers.core.PowerId;
 import com.yppowers.power.timewarper.PortableChunkSystem;
 import com.yppowers.progression.RitualStore;
+import com.yppowers.progression.RitualSystem;
 import com.yppowers.system.FlightSystem;
 import com.yppowers.system.TestModeSystem;
+import com.yppowers.system.VfxSystem;
 import net.minecraft.nbt.NbtCompound;
+import net.minecraft.particle.DustParticleEffect;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -148,9 +151,9 @@ class V24RebuildAndAuditTest {
     }
 
     @Test
-    void configSchemaV4ValidationAndNonDestructiveMalformedLoad(@TempDir Path tempDir) throws Exception {
+    void configSchemaV5ValidationAndNonDestructiveMalformedLoad(@TempDir Path tempDir) throws Exception {
         YPConfig cfg = new YPConfig();
-        assertEquals(4, cfg.schemaVersion);
+        assertEquals(5, cfg.schemaVersion);
         assertEquals("BOTTOM_RIGHT", cfg.hud.anchor);
 
         // Ice Emperor disabled defaultForm fallback
@@ -168,13 +171,27 @@ class V24RebuildAndAuditTest {
 
         // Malformed JSON must not overwrite the user's file on disk
         Path broken = tempDir.resolve("broken_yppowers.json");
-        String malformed = "{ \"schemaVersion\": 4, \"energy\": { BAD_JSON ";
+        String malformed = "{ \"schemaVersion\": 5, \"energy\": { BAD_JSON ";
         Files.writeString(broken, malformed, StandardCharsets.UTF_8);
 
         YPConfig fallback = YPConfig.loadFrom(broken);
         assertNotNull(fallback);
-        assertEquals(4, fallback.schemaVersion);
+        assertEquals(5, fallback.schemaVersion);
         assertEquals(malformed, Files.readString(broken, StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void ritualsDisabledBypassAndToxicDustVfxMapping() {
+        YPConfig cfg = new YPConfig();
+        cfg.rituals.enabled = false;
+        YPConfig.setForTests(cfg);
+        try {
+            RitualStore store = new RitualStore();
+            assertTrue(RitualSystem.isAwakeningUnlocked(store, UUID.randomUUID(), PowerId.THOR));
+        } finally {
+            YPConfig.setForTests(new YPConfig());
+        }
+        assertEquals("toxic", VfxSystem.inferEffectId(new DustParticleEffect(0x55FF33, 1.4f)));
     }
 
     @Test

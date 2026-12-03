@@ -10,6 +10,7 @@ import com.yppowers.item.ThorMaceHook;
 import com.yppowers.progression.AwakeningSystem;
 import com.yppowers.system.CombatUtil;
 import com.yppowers.system.CooldownSystem;
+import com.yppowers.system.EnergySystem;
 import com.yppowers.system.SoulboundItemSystem;
 import com.yppowers.system.TestModeSystem;
 import com.yppowers.system.VfxSystem;
@@ -28,6 +29,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.RegistryKeys;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
@@ -37,7 +39,10 @@ import net.minecraft.util.Formatting;
 import net.minecraft.util.Unit;
 import net.minecraft.util.math.Box;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 /**
  * Thor: Unbreakable soulbound mace with hold-right-click Riptide III anywhere,
@@ -47,6 +52,9 @@ public final class ThorPower extends Power {
     public static final String MACE_FLAG = "YPThorMace";
     private static final String SOULBOUND_TAG = "thor_mace";
     private static final int SPEED_AMPLIFIER = 1;
+    private static final long LIGHTNING_HIT_COOLDOWN_TICKS = 10L;
+
+    private final Map<UUID, Long> lastLightningHitTick = new HashMap<>();
 
     @Override
     public PowerId id() {
@@ -130,7 +138,39 @@ public final class ThorPower extends Power {
 
     @Override
     public void onRemove(ServerPlayerEntity player) {
+        lastLightningHitTick.remove(player.getUuid());
         removeManagedSpeed(player);
+    }
+
+    @Override
+    public void onDisconnect(ServerPlayerEntity player) {
+        lastLightningHitTick.remove(player.getUuid());
+    }
+
+    @Override
+    public void onGrimoireSuspend(ServerPlayerEntity player) {
+        lastLightningHitTick.remove(player.getUuid());
+        removeManagedSpeed(player);
+    }
+
+    @Override
+    public void onGrimoireResume(ServerPlayerEntity player) {
+        ensureMace(player);
+        ensureSpeed(player);
+    }
+
+    @Override
+    public void onConfigReload(ServerPlayerEntity player) {
+        ItemStack existing = SoulboundItemSystem.find(player, PowerId.THOR, SOULBOUND_TAG);
+        if (!existing.isEmpty()) {
+            applyEnchantments(player, existing);
+            player.currentScreenHandler.sendContentUpdates();
+        }
+    }
+
+    @Override
+    public void onServerStopped(MinecraftServer server) {
+        lastLightningHitTick.clear();
     }
 
     @Override
@@ -155,12 +195,27 @@ public final class ThorPower extends Power {
         if (!YPConfig.get().powers.thor.lightningOnHit) return;
         if (!ThorMaceHook.isThorMace(attacker.getMainHandStack())) return;
         if (!(target instanceof LivingEntity living) || !CombatUtil.canHarm(attacker, living)) return;
-        if (attacker.getEntityWorld() instanceof ServerWorld world) {
-            spawnCosmeticBolt(world, living.getX(), living.getY(), living.getZ());
-            float dmg = world.getServer() != null && AwakeningSystem.isAwakened(world.getServer(), attacker.getUuid(), PowerId.THOR) ? 5.5f : 4.0f;
+        if (!(attacker.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+        MinecraftServer server = world.getServer();
+        if (EnergySystem.get(server).isBleeding(attacker.getUuid())) return;
+
+        long now = server.getTicks();
+        Long prev = lastLightningHitTick.get(attacker.getUuid());
+        if (prev != null && now - prev < LIGHTNING_HIT_COOLDOWN_TICKS) return;
+        lastLightningHitTick.put(attacker.getUuid(), now);
+
+        spawnCosmeticBolt(world, living.getX(), living.getY(), living.getZ());
+        float dmg = AwakeningSystem.isAwakened(server, attacker.getUuid(), PowerId.THOR) ? 5.5f : 4.0f;
+        int savedRegen = living.timeUntilRegen;
+        living.timeUntilRegen = 0;
+        try {
             living.damage(world, world.getDamageSources().indirectMagic(attacker, attacker), dmg);
-            VfxSystem.burst(world, "spark", ParticleTypes.ELECTRIC_SPARK, living.getEntityPos().add(0, 1.0, 0), 14, 0.5, 0.15);
+        } finally {
+            if (living.isAlive()) {
+                living.timeUntilRegen = Math.max(living.timeUntilRegen, savedRegen);
+            }
         }
+        VfxSystem.burst(world, "spark", ParticleTypes.ELECTRIC_SPARK, living.getEntityPos().add(0, 1.0, 0), 14, 0.5, 0.15);
     }
 
     private void ensureMace(ServerPlayerEntity player) {
@@ -170,8 +225,10 @@ public final class ThorPower extends Power {
             applyEnchantments(player, mace);
             return mace;
         });
-        applyEnchantments(player, stack);
-        player.currentScreenHandler.sendContentUpdates();
+        if (!stack.isEmpty()) {
+            applyEnchantments(player, stack);
+            player.currentScreenHandler.sendContentUpdates();
+        }
     }
 
     private static void applyEnchantments(ServerPlayerEntity player, ItemStack mace) {

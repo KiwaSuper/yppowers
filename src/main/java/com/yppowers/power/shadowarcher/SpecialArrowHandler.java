@@ -88,7 +88,7 @@ final class SpecialArrowHandler {
         return next;
     }
 
-    boolean swapWithLatestArrow(ServerPlayerEntity player) {
+    boolean canSwapWithLatestArrow(ServerPlayerEntity player) {
         if (player == null) return false;
         UUID arrowId = latestArrowId.get(player.getUuid());
         ServerWorld arrowWorld = latestArrowWorld.get(player.getUuid());
@@ -103,7 +103,6 @@ final class SpecialArrowHandler {
             player.sendMessage(Text.literal("Latest arrow is no longer in this world.").formatted(Formatting.YELLOW), true);
             return false;
         }
-        Vec3d pPos = player.getEntityPos();
         Vec3d aPos = arrow.getEntityPos();
         net.minecraft.util.math.BlockPos destBp = net.minecraft.util.math.BlockPos.ofFloored(aPos.x, aPos.y + 0.2, aPos.z);
         if (!arrowWorld.getWorldBorder().contains(destBp)
@@ -112,6 +111,16 @@ final class SpecialArrowHandler {
             player.sendMessage(Text.literal("Arrow Swap destination is obstructed!").formatted(Formatting.RED), true);
             return false;
         }
+        return true;
+    }
+
+    boolean swapWithLatestArrow(ServerPlayerEntity player) {
+        if (!canSwapWithLatestArrow(player)) return false;
+        UUID arrowId = latestArrowId.get(player.getUuid());
+        ServerWorld arrowWorld = latestArrowWorld.get(player.getUuid());
+        Entity arrow = arrowWorld.getEntity(arrowId);
+        Vec3d pPos = player.getEntityPos();
+        Vec3d aPos = arrow.getEntityPos();
         player.requestTeleport(aPos.x, aPos.y + 0.2, aPos.z);
         arrow.refreshPositionAndAngles(pPos.x, pPos.y + 1.0, pPos.z, arrow.getYaw(), arrow.getPitch());
         VfxSystem.beam(arrowWorld, ParticleTypes.PORTAL, pPos.add(0, 1.0, 0), aPos, 18);
@@ -180,7 +189,8 @@ final class SpecialArrowHandler {
         if (!(arrow.getOwner() instanceof ServerPlayerEntity shooter) || world.getServer() == null) return true;
         if (!PlayerDataStore.get(world.getServer()).hasPower(shooter, PowerId.SHADOW_ARCHER)) return true;
         if (com.yppowers.system.GraceSystem.isActive(world.getServer())
-                || com.yppowers.artifact.GrimoireSystem.isSkillsetActive(shooter)) {
+                || com.yppowers.artifact.GrimoireSystem.isSkillsetActive(shooter)
+                || EnergySystem.get(world.getServer()).isBleeding(shooter.getUuid())) {
             return true;
         }
 
@@ -189,6 +199,8 @@ final class SpecialArrowHandler {
         if (mode == 0) {
             PersistentProjectileDamageAccessor dmgAcc = (PersistentProjectileDamageAccessor) arrow;
             dmgAcc.setYppowersDamage(dmgAcc.getYppowersDamage() * 1.20);
+        } else if (mode == 1) {
+            arrow.addCommandTag("yppowers:bow_punch2");
         } else if (mode == 2) {
             arrow.setOnFireFor(6);
         }
@@ -244,6 +256,20 @@ final class SpecialArrowHandler {
 
     boolean onProjectileCollision(ProjectileEntity projectile, HitResult hit) {
         if (!(projectile.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return false;
+        if (projectile.getCommandTags().contains("yppowers:bow_punch2")
+                && hit instanceof net.minecraft.util.hit.EntityHitResult ehr
+                && ehr.getEntity() instanceof LivingEntity living
+                && projectile.getOwner() instanceof ServerPlayerEntity shooter
+                && !com.yppowers.system.GraceSystem.isActive(world.getServer())
+                && CombatUtil.canHarm(shooter, living)) {
+            double resist = Math.max(0.0, 1.0 - living.getAttributeValue(net.minecraft.entity.attribute.EntityAttributes.KNOCKBACK_RESISTANCE));
+            Vec3d horiz = projectile.getVelocity().multiply(1.0, 0.0, 1.0);
+            if (horiz.lengthSquared() > 1.0e-6) {
+                Vec3d impulse = horiz.normalize().multiply(2.0 * 0.6 * resist);
+                living.addVelocity(impulse.x, 0.1, impulse.z);
+                ((com.yppowers.mixin.EntityVelocityAccessor) living).invokeYppowersScheduleVelocityUpdate();
+            }
+        }
         ArrowType type = readArrowTag(projectile);
         if (type == null) return false;
         homingArrows.remove(projectile.getUuid());
