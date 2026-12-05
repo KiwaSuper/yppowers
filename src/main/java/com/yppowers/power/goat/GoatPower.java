@@ -388,7 +388,10 @@ public final class GoatPower extends Power {
                 ramTicks.remove(uuid);
             } else {
                 ramTicks.put(uuid, rt - 1);
-                if (player.getEntityWorld() instanceof ServerWorld world && player.getVelocity().horizontalLengthSquared() > 0.05) {
+                double horizSpeedSq = Math.max(
+                        player.getMovement().horizontalLengthSquared(),
+                        player.getVelocity().horizontalLengthSquared());
+                if (player.getEntityWorld() instanceof ServerWorld world && horizSpeedSq > 0.04) {
                     Box hitBox = player.getBoundingBox().expand(1.2, 0.4, 1.2);
                     float ramDmg = (float) YPConfig.get().awakenings.goatRamDamage;
                     for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, hitBox, e -> CombatUtil.canHarm(player, e))) {
@@ -450,12 +453,17 @@ public final class GoatPower extends Power {
         double bonus = Math.max(0.0, targetMult - 1.0);
         setModifier(player, EntityAttributes.MOVEMENT_SPEED, MOD_SPRINT, bonus, EntityAttributeModifier.Operation.ADD_MULTIPLIED_BASE);
 
+        Vec3d moveVec = player.getMovement();
+        Vec3d velVec = player.getVelocity();
+        double horizSpeedSq = Math.max(moveVec.horizontalLengthSquared(), velVec.horizontalLengthSquared());
         if (cfg.sprintParticlesEnabled
                 && ramp >= cfg.sprintAccelerationTicks
-                && player.getVelocity().horizontalLengthSquared() > 0.04
+                && horizSpeedSq > 0.04
                 && player.getEntityWorld() instanceof ServerWorld world
                 && world.getServer() != null && world.getServer().getTicks() % 3 == 0) {
-            Vec3d wakePos = player.getEntityPos().subtract(player.getVelocity().normalize().multiply(0.4)).add(0, 0.2, 0);
+            Vec3d dir = moveVec.horizontalLengthSquared() > 1.0e-4 ? moveVec.normalize()
+                    : (velVec.horizontalLengthSquared() > 1.0e-4 ? velVec.normalize() : CombatUtil.safeLook(player));
+            Vec3d wakePos = player.getEntityPos().subtract(dir.multiply(0.4)).add(0, 0.2, 0);
             VfxSystem.spawn(world, YELLOW_WAKE, wakePos.x, wakePos.y, wakePos.z, 2, 0.15, 0.1, 0.15, 0.0);
         }
     }
@@ -469,7 +477,7 @@ public final class GoatPower extends Power {
     }
 
     private void applyPassiveAttributes(ServerPlayerEntity player) {
-        setModifier(player, EntityAttributes.MAX_HEALTH, MOD_HEALTH, 6.0, EntityAttributeModifier.Operation.ADD_VALUE);
+        setModifier(player, EntityAttributes.MAX_HEALTH, MOD_HEALTH, 10.0, EntityAttributeModifier.Operation.ADD_VALUE);
         setModifier(player, EntityAttributes.KNOCKBACK_RESISTANCE, MOD_KB, 0.2, EntityAttributeModifier.Operation.ADD_VALUE);
     }
 

@@ -73,7 +73,7 @@ public final class RitualSystem {
         if (!RitualStore.get(server).markRitualComplete(player.getUuid(), powerId)) return false;
 
         var power = com.yppowers.core.PowerRegistry.get(powerId);
-        String suffix = (power != null && (power.hasActiveAwakening() || power.supportsSlot(player, com.yppowers.core.AbilitySlot.AWAKENING)))
+        String suffix = (power != null && power.hasActiveAwakening())
                 ? " (Press Shift+V)!" : " (Active passively!)";
         player.sendMessage(Text.literal("RITUAL COMPLETE! Awakening unlocked for " + powerId.displayName() + suffix)
                 .formatted(Formatting.GOLD, Formatting.BOLD), false);

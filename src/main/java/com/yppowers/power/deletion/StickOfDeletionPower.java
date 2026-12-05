@@ -153,7 +153,7 @@ public final class StickOfDeletionPower extends Power {
         Vec3d dir = target.getEntityPos().subtract(attacker.getEntityPos());
         dir = dir.lengthSquared() < 1.0e-6 ? CombatUtil.safeLook(attacker) : dir.normalize();
 
-        double strength = Math.max(1.0, cfg.launchVelocity * 2.2);
+        double strength = Math.max(1.0, cfg.launchVelocity * 2.8);
         Vec3d launch = new Vec3d(dir.x * strength, Math.max(1.5, dir.y * strength), dir.z * strength);
         target.setVelocity(launch);
         ((EntityVelocityAccessor) target).invokeYppowersScheduleVelocityUpdate();

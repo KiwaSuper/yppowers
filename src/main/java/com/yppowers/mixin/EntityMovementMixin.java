@@ -17,7 +17,7 @@ public abstract class EntityMovementMixin {
     private void yppowers$blockMovement(MovementType movementType, Vec3d movement, CallbackInfo ci) {
         Entity entity = (Entity) (Object) this;
         if (entity.getEntityWorld().isClient()) return;
-        if (FreezeSystem.isFrozen(entity)) {
+        if (FreezeSystem.isMovementLocked(entity)) {
             ci.cancel();
             return;
         }

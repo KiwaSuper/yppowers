@@ -1,6 +1,6 @@
-# YP Powers (v3.0.1)
+# YP Powers (v3.0.2)
 
-A Fabric mod for **Minecraft Java Edition 1.21.11** (built for **Java 21**) adding **17 unique combat powers**, **Rituals & Awakenings**, **World Artifacts** (*Grimoire of Light* & *Gauntlet of Darkness*), a **Compact 3-Key + Sneak** control scheme (5 keybinds), a **Dual-Path VFX Engine** (Minimal & Sodium Extra safe), Energy (`6.0/s` regen) & Bleeding, consent-based alliances, a 30-second anti-combat-log PvP timer, global Grace periods, Pocket & Time Domains, mob morphing, a 3-Tab Power Menu (`U`), and `schemaVersion = 5` structured JSON configuration.
+A Fabric mod for **Minecraft Java Edition 1.21.11** (built for **Java 21**) adding **17 unique combat powers**, **Rituals & Awakenings**, **World Artifacts** (*Grimoire of Light* & *Gauntlet of Darkness*), a **Compact 3-Key + Sneak** control scheme (5 keybinds), a **Dual-Path VFX Engine** (Minimal & Sodium Extra safe), Energy (`5.0/s` regen) & Bleeding, consent-based alliances, a 30-second anti-combat-log PvP timer, global Grace periods, Pocket & Time Domains, mob morphing, a 3-Tab Power Menu (`U`), and `schemaVersion = 6` structured JSON configuration.
 
 ---
 
@@ -9,7 +9,7 @@ A Fabric mod for **Minecraft Java Edition 1.21.11** (built for **Java 21**) addi
 1. **Java 21** (JDK/JRE 21+)
 2. **Minecraft 1.21.11** with [Fabric Loader](https://fabricmc.net/use/) **0.18.1+**
 3. [Fabric API](https://modrinth.com/mod/fabric-api) **0.141.6+1.21.11+**
-4. Place `yppowers-3.0.1.jar` and Fabric API in `.minecraft/mods` (required on **both server and client** for multiplayer).
+4. Place `yppowers-3.0.2.jar` and Fabric API in `.minecraft/mods` (required on **both server and client** for multiplayer).
 
 ---
 
@@ -49,9 +49,9 @@ Rebind all keys under **Options → Controls → Key Binds → YP Powers**:
 | Power | ID | Highlights |
 | --- | --- | --- |
 | Divinity Shield | `divinity` | Barrier Dome (`G`), 25% damage reflect (40% Awakened), soulbound shield |
-| The GOAT | `goat` | Super jumps + fall protection, ramping sprint up to 2.6×, Overdrive (`G`), free passive toggle (`Shift+G`), High-Speed Ram Awakening (`Shift+V`, confirm `F6`) |
+| The GOAT | `goat` | Super jumps + fall protection, ramping sprint up to 5.0×, Overdrive (`G`), free passive toggle (`Shift+G`), High-Speed Ram Awakening (`Shift+V`, confirm `F6`) |
 | Time Warper | `time_warper` | TIME/REALITY form switch (`Shift+G`), Time Stop / Time Clone (`G`), 25s Global Rewind / Elite Clone (`H`), Capture/Swap Chunk (`Shift+H`, Awakened), Black Hole (`V`), Time Domain (`Shift+V`) |
-| Teleport Gambit | `gambit` | Forward End Portal Gateway (`G`), 45s Pocket Domain (`H`), Random Portal (`V`), Structure Warp (`Shift+V`) |
+| Teleport Gambit | `gambit` | Forward End Portal Gateway (`G`), 60s Pocket Domain (`H`), Random Portal (`V`), Structure Warp (`Shift+V`) |
 | Serious Punch | `punch` | 3-way tunneling Shockwave (`G`), HELLDIVE crater slam (`H`), bare-fist Momentum stacks, Omni-Punch Awakening (`Shift+V`, confirm `F6`) |
 | Poseidon | `poseidon` | Water buffs + hunger freeze, soulbound Riptide/Loyalty Trident mode swap (`G`), Tsunami (`H`), Ocean Sink Awakening (`Shift+V`, UI confirm) |
 | Shadow Archer | `shadow_archer` | Cycle Special Arrow / Morph Skill 1 (`G`), Toggle Special Arrows / Unmorph (`Shift+G`), Arrow Swap / Morph Skill 2 (`H`), Bow Mode / Arrow Swap (`Shift+H`), Mob Morph Menu (`V`), Shadow Barrage Awakening (`Shift+V`) |
@@ -61,7 +61,7 @@ Rebind all keys under **Options → Controls → Key Binds → YP Powers**:
 | Ice Emperor | `ice_emperor` | Absolute Zero (`G`), Armoured/Stealth/Assassin form switch (`Shift+G`), Frost Guard bears (`H`), Glacial Field toggle (`Shift+H`), Ice Meteor (`V`), Heat Blast (`Shift+V`) |
 | Thor | `thor` | Unbreakable soulbound mace with hold-RMB Riptide anywhere, lightning on melee hit, lightning immunity, permanent Speed II, Stormbreaker Call Awakening (`Shift+V`) |
 | Fallout Warrior | `fallout_warrior` | 3-role Rad Squad (`G`), Rad Aura toggle (`Shift+G`), Toxic Pool (`H`), Nuclear Legion Awakening (`Shift+V`) |
-| Spidey | `spidey` | Web Sling (`G` / Web Slingers item), Auto-MLG toggle (`Shift+G`), Web Grenade (`H`), Spider Dive 3-hit chain (`Shift+H`), Rage Mode (`V`), Web Storm Awakening (`Shift+V`) |
+| Spidey | `spidey` | Web Sling (`G` / Web Slingers item), Auto-MLG toggle (`Shift+G`), Web Grenade (`H`), Spider Dive 4-hit chain (`Shift+H`), Rage Mode (`V`), Web Storm Awakening (`Shift+V`) |
 | Spirit Channeler | `spirit_channeler` | Summon Spirit (`G`), Cycle Spirit (`Shift+G`), Shadow Step (`H`), Restless Shadows (`V`) |
 | Illusionist | `illusionist` | 3×3×3 Spatial Erasure (`G`), Grip Distance cycle (`Shift+G`), Psychokinetic Grip (`H`), Throw Grip (`Shift+H` / LMB), Celestial Pull hollow moon (`V`) |
 | Kitsune | `kitsune` | Giant Kitsune Awakening (`Shift+V`), Claw Swipe (`G`), Carry / Fox Tunnel (`Shift+G`), Foxfire Burst (`H`), Foxfire Detonation (`Shift+H`), Spirit Pounce (`V`) |
@@ -122,7 +122,7 @@ Rebind all keys under **Options → Controls → Key Binds → YP Powers**:
 
 ## Configuration
 
-Configuration is saved cleanly as structured JSON (`schemaVersion = 5`) at `config/yppowers.json`, organized into `general`, `energy`, `combat`, `hud`, `rituals`, `awakenings`, `artifacts`, and `powers` sections. Edit and run `/yp config reload` in-game to apply changes immediately without restarting.
+Configuration is saved cleanly as structured JSON (`schemaVersion = 6`) at `config/yppowers.json`, organized into `general`, `energy`, `combat`, `hud`, `rituals`, `awakenings`, `artifacts`, and `powers` sections. Edit and run `/yp config reload` in-game to apply changes immediately without restarting.
 
 ---
 
@@ -144,7 +144,7 @@ Run unit tests with:
 .\gradlew.bat test
 ```
 
-The built mod JAR is output to `build/libs/yppowers-3.0.1.jar`.
+The built mod JAR is output to `build/libs/yppowers-3.0.2.jar`.
 
 ---
 

@@ -58,6 +58,11 @@ final class PowerCommands {
                         ctx.getSource().sendFeedback(() -> Text.literal("You do not have a power assigned.").formatted(Formatting.YELLOW), false);
                         return 1;
                     }
+                    if (GrimoireSystem.isSkillsetActive(self)) {
+                        ctx.getSource().sendFeedback(() -> Text.literal("Exit Grimoire Mode (Shift+V) before resetting power gear.")
+                                .formatted(Formatting.YELLOW), false);
+                        return 1;
+                    }
                     power.onJoin(self);
                     ctx.getSource().sendFeedback(() -> Text.literal("Restored " + power.id().displayName() + " gear.")
                             .formatted(Formatting.GOLD), false);

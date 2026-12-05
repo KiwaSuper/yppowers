@@ -29,7 +29,7 @@ public final class ArtifactConfig {
         grimoireBeamPulseTicks = ConfigMath.clamp(grimoireBeamPulseTicks, 2, 40, 10);
         grimoireBeamEnergyPerSecond = ConfigMath.clamp(grimoireBeamEnergyPerSecond, 0.0, 50.0, 8.0);
         grimoireFlightEnergyPerSecond = ConfigMath.clamp(grimoireFlightEnergyPerSecond, 0.0, 50.0, 2.0);
-        gauntletInfluenceRadius = ConfigMath.clamp(gauntletInfluenceRadius, 6.0, 64.0, 24.0);
+        gauntletInfluenceRadius = ConfigMath.clamp(gauntletInfluenceRadius, 6.0, 128.0, 24.0);
         gauntletMaxBlackenedMobsPerTick = ConfigMath.clamp(gauntletMaxBlackenedMobsPerTick, 1, 100, 20);
         gauntletDamageBonusMultiplier = ConfigMath.clamp(gauntletDamageBonusMultiplier, 1.0, 4.0, 1.25);
     }

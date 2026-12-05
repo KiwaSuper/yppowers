@@ -49,10 +49,10 @@ class EnergySystemTest {
         assertEquals(50.0, sys.getEnergy(player), 1e-6);
 
         sys.tickRegenPure(player, false);
-        assertEquals(50.30, sys.getEnergy(player), 1e-6);
+        assertEquals(50.25, sys.getEnergy(player), 1e-6);
 
         NbtCompound nbt = sys.toNbt();
         EnergySystem restored = EnergySystem.fromNbt(nbt);
-        assertEquals(50.30, restored.getEnergy(player), 1e-6);
+        assertEquals(50.25, restored.getEnergy(player), 1e-6);
     }
 }

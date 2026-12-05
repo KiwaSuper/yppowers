@@ -205,7 +205,7 @@ public final class ThorPower extends Power {
         lastLightningHitTick.put(attacker.getUuid(), now);
 
         spawnCosmeticBolt(world, living.getX(), living.getY(), living.getZ());
-        float dmg = AwakeningSystem.isAwakened(server, attacker.getUuid(), PowerId.THOR) ? 5.5f : 4.0f;
+        float dmg = AwakeningSystem.isAwakened(server, attacker.getUuid(), PowerId.THOR) ? 6.5f : 5.0f;
         int savedRegen = living.timeUntilRegen;
         living.timeUntilRegen = 0;
         try {

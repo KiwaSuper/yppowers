@@ -285,6 +285,13 @@ public final class TeleportGambitPower extends Power {
     }
 
     @Override
+    public void onGrimoireSuspend(ServerPlayerEntity player) {
+        onDisconnect(player);
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server != null) domainManager.cancelOwnerSession(server, player.getUuid());
+    }
+
+    @Override
     public void onDisconnect(ServerPlayerEntity player) {
         activeGateways.remove(player.getUuid());
     }

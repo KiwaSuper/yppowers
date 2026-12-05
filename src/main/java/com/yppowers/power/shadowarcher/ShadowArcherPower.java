@@ -188,7 +188,17 @@ public final class ShadowArcherPower extends Power {
         CooldownSystem cds = CooldownSystem.get(server);
         boolean morphed = ACTIVE_MORPHS.containsKey(player.getUuid());
         return switch (slot) {
-            case PRIMARY -> !morphed || cds.checkReady(player, CD_MORPH_PRIMARY, "Morph Ability");
+            case PRIMARY -> {
+                if (!morphed) yield true;
+                if (!cds.checkReady(player, CD_MORPH_PRIMARY, "Morph Ability")) yield false;
+                ActiveMorph morph = ACTIVE_MORPHS.get(player.getUuid());
+                if (morph != null && "minecraft:enderman".equals(morph.profile.entityId())
+                        && findEndermanTeleportDest(player) == null) {
+                    player.sendMessage(Text.literal("Enderman teleport destination is obstructed!").formatted(Formatting.RED), true);
+                    yield false;
+                }
+                yield true;
+            }
             case PRIMARY_ALT -> true;
             case SECONDARY -> morphed
                     ? cds.checkReady(player, CD_MORPH_SECONDARY, "Morph Secondary")
@@ -351,12 +361,8 @@ public final class ShadowArcherPower extends Power {
                     VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.ENTITY_BLAZE_SHOOT, SoundCategory.PLAYERS, 1.0f, 1.1f);
                 }
                 case "minecraft:enderman" -> {
-                    HitResult hit = player.raycast(24.0, 0.0f, false);
-                    Vec3d dest = hit.getPos().subtract(look.multiply(0.7));
-                    var bp = net.minecraft.util.math.BlockPos.ofFloored(dest);
-                    if (world.getWorldBorder().contains(bp)
-                            && world.getBlockState(bp).getCollisionShape(world, bp).isEmpty()
-                            && world.getBlockState(bp.up()).getCollisionShape(world, bp.up()).isEmpty()) {
+                    Vec3d dest = findEndermanTeleportDest(player);
+                    if (dest != null) {
                         player.requestTeleport(dest.x, dest.y, dest.z);
                         VfxSystem.burst(world, ParticleTypes.PORTAL, dest, 20, 0.5, 0.1);
                         VfxSystem.playSound(world, dest, SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.PLAYERS, 1.0f, 1.0f);
@@ -399,6 +405,20 @@ public final class ShadowArcherPower extends Power {
             VfxSystem.ring(world, ParticleTypes.PORTAL, player.getEntityPos().add(0, 0.4, 0), 2.5, 20, 0.04);
             cds.set(player.getUuid(), CD_MORPH_SECONDARY, 160);
         }
+    }
+
+    private static Vec3d findEndermanTeleportDest(ServerPlayerEntity player) {
+        if (!(player.getEntityWorld() instanceof ServerWorld world)) return null;
+        Vec3d look = CombatUtil.safeLook(player);
+        HitResult hit = player.raycast(24.0, 0.0f, false);
+        Vec3d dest = hit.getPos().subtract(look.multiply(0.7));
+        var bp = net.minecraft.util.math.BlockPos.ofFloored(dest);
+        if (world.getWorldBorder().contains(bp)
+                && world.getBlockState(bp).getCollisionShape(world, bp).isEmpty()
+                && world.getBlockState(bp.up()).getCollisionShape(world, bp.up()).isEmpty()) {
+            return dest;
+        }
+        return null;
     }
 
     @Override

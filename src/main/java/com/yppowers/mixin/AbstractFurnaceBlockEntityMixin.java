@@ -15,6 +15,14 @@ public abstract class AbstractFurnaceBlockEntityMixin {
     @Inject(method = "getFuelTime", at = @At("HEAD"), cancellable = true)
     private void yppowers$infiniteEmberFuel(FuelRegistry fuelRegistry, ItemStack fuel, CallbackInfoReturnable<Integer> cir) {
         if (ItemMarkerUtil.hasFlag(fuel, "YPInfiniteFuel")) {
+            AbstractFurnaceBlockEntity self = (AbstractFurnaceBlockEntity) (Object) this;
+            if (self.getWorld() instanceof net.minecraft.server.world.ServerWorld sw
+                    && com.yppowers.power.firegod.FireGodPower.isOrphanedFurnaceEmber(sw, fuel)) {
+                fuel.setCount(0);
+                self.markDirty();
+                cir.setReturnValue(0);
+                return;
+            }
             cir.setReturnValue((int) Short.MAX_VALUE);
         }
     }

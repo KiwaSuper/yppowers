@@ -192,18 +192,18 @@ public final class SeriousPunchPower extends Power {
             carveTunnel(world, origin, dir, range);
         }
 
-        Box area = player.getBoundingBox().expand(18.0);
+        Box area = player.getBoundingBox().expand(25.0);
         for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, area, e -> CombatUtil.canHarm(player, e))) {
-            if (target.getEntityPos().distanceTo(player.getEntityPos()) > 18.0) continue;
-            target.damage(world, world.getDamageSources().playerAttack(player), 11.0f);
-            target.addStatusEffect(new StatusEffectInstance(StatusEffects.WEAKNESS, 80, 0));
-            FreezeSystem.freeze(target, FreezeSystem.Source.SERIOUS_PUNCH, 24);
-            Vec3d kb = target.getEntityPos().subtract(player.getEntityPos()).normalize().multiply(1.8);
-            target.setVelocity(kb.x, 0.65, kb.z);
+            if (target.getEntityPos().distanceTo(player.getEntityPos()) > 25.0) continue;
+            target.damage(world, world.getDamageSources().playerAttack(player), 13.0f);
+            target.addStatusEffect(new StatusEffectInstance(StatusEffects.WEAKNESS, 100, 1));
+            FreezeSystem.freeze(target, FreezeSystem.Source.SERIOUS_PUNCH, 30);
+            Vec3d kb = target.getEntityPos().subtract(player.getEntityPos()).normalize().multiply(2.0);
+            target.setVelocity(kb.x, 0.7, kb.z);
             ((EntityVelocityAccessor) target).invokeYppowersScheduleVelocityUpdate();
         }
 
-        player.addStatusEffect(new StatusEffectInstance(StatusEffects.STRENGTH, 160, 1));
+        player.addStatusEffect(new StatusEffectInstance(StatusEffects.STRENGTH, 200, 2));
         CooldownSystem.get(world.getServer()).set(player.getUuid(), CD_PUNCH, cfg.cooldownTicks);
         VfxSystem.flash(world, origin.add(forward.multiply(2.0)));
         VfxSystem.shockwave(world, "dust", ParticleTypes.EXPLOSION, ParticleTypes.CLOUD, player.getEntityPos().add(0, 1.0, 0), 6.0, 30);

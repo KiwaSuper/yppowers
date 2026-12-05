@@ -148,11 +148,13 @@ public final class TimeCloneHandler {
                 VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.BLOCK_AMETHYST_CLUSTER_BREAK, SoundCategory.PLAYERS, 0.7f, 1.4f);
                 player.sendMessage(Text.literal("+" + count + " Time Shard (Total: " + getShardCount(player) + ")").formatted(Formatting.LIGHT_PURPLE), true);
             } else if (ItemMarkerUtil.hasFlag(stack, ITEM_GOLDEN_SHARD)) {
-                // Only pick up if player has inventory space (prevents infinite drop/pickup spam loop!)
-                if (player.getInventory().getEmptySlot() == -1) continue;
                 ItemStack copy = stack.copy();
-                if (player.giveItemStack(copy)) {
+                if (player.getInventory().insertStack(copy)) {
                     item.discard();
+                    VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundCategory.PLAYERS, 0.8f, 1.3f);
+                    player.sendMessage(Text.literal("Collected Golden Time Shard!").formatted(Formatting.GOLD, Formatting.BOLD), true);
+                } else if (copy.getCount() < stack.getCount()) {
+                    item.setStack(copy);
                     VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundCategory.PLAYERS, 0.8f, 1.3f);
                     player.sendMessage(Text.literal("Collected Golden Time Shard!").formatted(Formatting.GOLD, Formatting.BOLD), true);
                 }

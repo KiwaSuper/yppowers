@@ -35,6 +35,9 @@ public final class ThorMaceHook {
             if (com.yppowers.artifact.GrimoireSystem.isSkillsetActive(serverPlayer)) {
                 return false;
             }
+            if (com.yppowers.system.FreezeSystem.isFrozen(serverPlayer)) {
+                return false;
+            }
             if (com.yppowers.system.EnergySystem.get(server).isBleeding(serverPlayer.getUuid())) {
                 return false;
             }

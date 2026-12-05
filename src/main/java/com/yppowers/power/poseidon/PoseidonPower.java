@@ -116,10 +116,16 @@ public final class PoseidonPower extends Power {
 
     public void executeOceanSink(ServerPlayerEntity player) {
         if (player == null || !(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+        BlockPos center = player.getBlockPos();
+        if (world.getRegistryKey() == net.minecraft.world.World.NETHER
+                || Boolean.TRUE.equals(world.getEnvironmentAttributes().getAttributeValue(
+                        net.minecraft.world.attribute.EnvironmentAttributes.WATER_EVAPORATES_GAMEPLAY, center))) {
+            player.sendMessage(Text.literal("Ocean Sink cannot be unleashed where water evaporates!").formatted(Formatting.RED), true);
+            return;
+        }
         var cfg = YPConfig.get().awakenings;
         int r = cfg.poseidonSinkRadius;
         int depth = cfg.poseidonSinkDepth;
-        BlockPos center = player.getBlockPos();
 
         for (int dx = -r; dx <= r; dx++) {
             for (int dz = -r; dz <= r; dz++) {
@@ -311,7 +317,7 @@ public final class PoseidonPower extends Power {
 
     @Override
     public float modifyOutgoingDamage(ServerPlayerEntity attacker, Entity target, DamageSource source, float amount) {
-        return meetsWaterCondition(attacker) ? amount * 1.15f : amount;
+        return meetsWaterCondition(attacker) ? amount * 1.20f : amount;
     }
 
     @Override

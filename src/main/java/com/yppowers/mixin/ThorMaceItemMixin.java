@@ -71,6 +71,9 @@ public abstract class ThorMaceItemMixin {
             player.move(MovementType.SELF, new Vec3d(0.0, 1.1999999F, 0.0));
         }
         player.setVelocity(look.x * strength, look.y * strength, look.z * strength);
+        if (!world.isClient() && Math.abs(strength - 3.0f) > 0.01f) {
+            ((EntityVelocityAccessor) player).invokeYppowersScheduleVelocityUpdate();
+        }
         player.useRiptide(20, 11.0f, stack);
         world.playSoundFromEntity(
                 null,

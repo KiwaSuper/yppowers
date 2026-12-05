@@ -242,7 +242,7 @@ final class SpecialArrowHandler {
     private void applyRailshotBoost(ServerPlayerEntity shooter, PersistentProjectileEntity arrow) {
         PowerConfigs.ShadowArcher cfg = YPConfig.get().powers.shadowArcher;
         RailshotCharge rc = railshotCharge.computeIfAbsent(shooter.getUuid(), ignored -> new RailshotCharge());
-        rc.stacks = Math.min(6, rc.stacks + 1);
+        rc.stacks = Math.min(10, rc.stacks + 1);
         rc.decayTicks = cfg.railshotChargeDecayTicks;
 
         double speedMult = 1.0 + rc.stacks * cfg.railshotSpeedMultiplierPerCharge;
@@ -250,7 +250,7 @@ final class SpecialArrowHandler {
         arrow.setVelocity(arrow.getVelocity().multiply(speedMult));
         PersistentProjectileDamageAccessor dmgAcc = (PersistentProjectileDamageAccessor) arrow;
         dmgAcc.setYppowersDamage(dmgAcc.getYppowersDamage() * dmgMult);
-        ((PersistentProjectilePierceInvoker) arrow).invokeYppowersSetPierceLevel((byte) Math.min(4, 1 + rc.stacks / 2));
+        ((PersistentProjectilePierceInvoker) arrow).invokeYppowersSetPierceLevel((byte) Math.min(5, 1 + rc.stacks / 2));
         arrow.setNoGravity(true);
     }
 

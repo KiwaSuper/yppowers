@@ -245,6 +245,7 @@ public final class TimeWarperPower extends Power {
             ServerWorld dest = server.getWorld(snap.dimension());
             if (dest == null) continue;
             p.teleport(dest, snap.x(), snap.y(), snap.z(), Set.of(), snap.yaw(), snap.pitch(), true);
+            FreezeSystem.updateAnchor(p);
             p.setHealth(Math.max(1.0f, Math.min(p.getMaxHealth(), snap.health())));
             if (p != caster && !alliances.isAlly(caster, p)) {
                 p.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, 120, 1));

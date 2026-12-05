@@ -151,10 +151,17 @@ class V24RebuildAndAuditTest {
     }
 
     @Test
-    void configSchemaV5ValidationAndNonDestructiveMalformedLoad(@TempDir Path tempDir) throws Exception {
+    void configSchemaV6ValidationAndNonDestructiveMalformedLoad(@TempDir Path tempDir) throws Exception {
         YPConfig cfg = new YPConfig();
-        assertEquals(5, cfg.schemaVersion);
+        assertEquals(6, cfg.schemaVersion);
         assertEquals("BOTTOM_RIGHT", cfg.hud.anchor);
+
+        // Widened Awakening & Artifact clamps allow high server-configured ceilings
+        cfg.awakenings.gambitStructureCooldownSeconds = 86400;
+        cfg.artifacts.gauntletInfluenceRadius = 128.0;
+        cfg.validate();
+        assertEquals(86400, cfg.awakenings.gambitStructureCooldownSeconds);
+        assertEquals(128.0, cfg.artifacts.gauntletInfluenceRadius);
 
         // Ice Emperor disabled defaultForm fallback
         cfg.powers.iceEmperor.defaultForm = "ARMOURED";
@@ -171,12 +178,12 @@ class V24RebuildAndAuditTest {
 
         // Malformed JSON must not overwrite the user's file on disk
         Path broken = tempDir.resolve("broken_yppowers.json");
-        String malformed = "{ \"schemaVersion\": 5, \"energy\": { BAD_JSON ";
+        String malformed = "{ \"schemaVersion\": 6, \"energy\": { BAD_JSON ";
         Files.writeString(broken, malformed, StandardCharsets.UTF_8);
 
         YPConfig fallback = YPConfig.loadFrom(broken);
         assertNotNull(fallback);
-        assertEquals(5, fallback.schemaVersion);
+        assertEquals(6, fallback.schemaVersion);
         assertEquals(malformed, Files.readString(broken, StandardCharsets.UTF_8));
     }
 

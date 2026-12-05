@@ -29,6 +29,9 @@ public abstract class ServerPlayerEntityMixin {
     private final List<KeptSlot> yppowers$keptItems = new ArrayList<>();
 
     @Unique
+    private final List<ItemStack> yppowers$pendingRecovery = new ArrayList<>();
+
+    @Unique
     private static boolean yppowers$isSoulboundOrProtected(ServerPlayerEntity player, ItemStack stack) {
         if (stack == null || stack.isEmpty()) return false;
         if (SoulboundItemSystem.isSoulbound(stack)) return true;
@@ -57,15 +60,42 @@ public abstract class ServerPlayerEntityMixin {
         ServerPlayerEntity player = (ServerPlayerEntity) (Object) this;
         if (!player.isAlive() || !yppowers$isSoulboundOrProtected(player, stack)) return;
         ItemStack copy = stack.copy();
-        if (!player.getInventory().insertStack(copy)
-                && player.currentScreenHandler != null
-                && player.currentScreenHandler.getCursorStack().isEmpty()) {
-            player.currentScreenHandler.setCursorStack(copy);
+        if (!player.getInventory().insertStack(copy)) {
+            yppowers$pendingRecovery.add(copy);
         }
         if (player.currentScreenHandler != null) {
             player.currentScreenHandler.sendContentUpdates();
         }
         cir.setReturnValue(null);
+    }
+
+    @Inject(method = "tick", at = @At("TAIL"))
+    private void yppowers$drainPendingSoulboundRecovery(CallbackInfo ci) {
+        if (yppowers$pendingRecovery.isEmpty()) return;
+        ServerPlayerEntity player = (ServerPlayerEntity) (Object) this;
+        if (!player.isAlive()) return;
+        MinecraftServer server = player.getEntityWorld().getServer();
+        PowerId currentId = server == null ? null : PlayerDataStore.get(server).getPowerId(player.getUuid());
+        var it = yppowers$pendingRecovery.iterator();
+        boolean changed = false;
+        while (it.hasNext()) {
+            ItemStack item = it.next();
+            if (item.isEmpty()) {
+                it.remove();
+                continue;
+            }
+            if (SoulboundItemSystem.isSoulbound(item) && !SoulboundItemSystem.isSoulbound(item, currentId)) {
+                it.remove();
+                continue;
+            }
+            if (player.getInventory().insertStack(item)) {
+                it.remove();
+                changed = true;
+            }
+        }
+        if (changed && player.currentScreenHandler != null) {
+            player.currentScreenHandler.sendContentUpdates();
+        }
     }
 
     @Inject(method = "onDeath",
@@ -94,15 +124,35 @@ public abstract class ServerPlayerEntityMixin {
                 player.currentScreenHandler.setCursorStack(ItemStack.EMPTY);
             }
         }
+        if (!yppowers$pendingRecovery.isEmpty()) {
+            for (ItemStack pending : yppowers$pendingRecovery) {
+                if (yppowers$isSoulboundOrProtected(player, pending)) {
+                    yppowers$keptItems.add(new KeptSlot(-1, pending.copy()));
+                }
+            }
+            yppowers$pendingRecovery.clear();
+        }
     }
 
     @Inject(method = "copyFrom", at = @At("TAIL"))
     private void yppowers$restoreKeptItems(ServerPlayerEntity oldPlayer, boolean alive, CallbackInfo ci) {
-        if (alive) return;
         ServerPlayerEntity player = (ServerPlayerEntity) (Object) this;
         ServerPlayerEntityMixin oldMixin = (ServerPlayerEntityMixin) (Object) oldPlayer;
         MinecraftServer server = player.getEntityWorld().getServer();
         PowerId currentId = server == null ? null : PlayerDataStore.get(server).getPowerId(player.getUuid());
+        if (!oldMixin.yppowers$pendingRecovery.isEmpty()) {
+            for (ItemStack pending : oldMixin.yppowers$pendingRecovery) {
+                if (pending.isEmpty()) continue;
+                if (SoulboundItemSystem.isSoulbound(pending) && !SoulboundItemSystem.isSoulbound(pending, currentId)) {
+                    continue;
+                }
+                if (!player.getInventory().insertStack(pending.copy())) {
+                    this.yppowers$pendingRecovery.add(pending.copy());
+                }
+            }
+            oldMixin.yppowers$pendingRecovery.clear();
+        }
+        if (alive) return;
         for (KeptSlot kept : oldMixin.yppowers$keptItems) {
             ItemStack stack = kept.stack();
             // Only restore soulbound items matching the player's currently assigned power
@@ -112,8 +162,8 @@ public abstract class ServerPlayerEntityMixin {
             if (kept.slot() >= 0 && kept.slot() < player.getInventory().size()
                     && player.getInventory().getStack(kept.slot()).isEmpty()) {
                 player.getInventory().setStack(kept.slot(), stack);
-            } else {
-                player.getInventory().insertStack(stack);
+            } else if (!player.getInventory().insertStack(stack)) {
+                this.yppowers$pendingRecovery.add(stack);
             }
         }
         oldMixin.yppowers$keptItems.clear();

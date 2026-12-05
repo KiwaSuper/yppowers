@@ -37,9 +37,12 @@ public final class FreezeSystem {
         }
     }
 
+    private static final int KNOCKBACK_GRACE_TICKS = 6;
+
     private static final Map<UUID, EnumMap<Source, Integer>> FROZEN = new HashMap<>();
     private static final Map<UUID, Integer> SYNCED_PLAYER_ENTITY_IDS = new HashMap<>();
     private static final Map<UUID, FrozenAnchor> FROZEN_ANCHORS = new HashMap<>();
+    private static final Map<UUID, Integer> KNOCKBACK_GRACE = new HashMap<>();
 
     private FreezeSystem() {}
 
@@ -50,13 +53,21 @@ public final class FreezeSystem {
         EnumMap<Source, Integer> map = FROZEN.computeIfAbsent(entity.getUuid(), ignored -> new EnumMap<>(Source.class));
         map.merge(source, ticks, Math::max);
 
-        if (entity instanceof ServerPlayerEntity player) {
-            if (!wasFrozen) {
-                FROZEN_ANCHORS.put(player.getUuid(), new FrozenAnchor(
-                        player.getEntityWorld().getRegistryKey(),
-                        player.getX(), player.getY(), player.getZ(),
-                        player.getYaw(), player.getPitch()));
+        boolean allowKnockbackGrace = source == Source.POSEIDON_TSUNAMI || source == Source.SERIOUS_PUNCH;
+        if (!wasFrozen) {
+            if (allowKnockbackGrace) {
+                KNOCKBACK_GRACE.put(entity.getUuid(), Math.min(KNOCKBACK_GRACE_TICKS, Math.max(1, ticks - 1)));
+            } else if (entity instanceof ServerPlayerEntity player) {
+                captureAnchor(player);
             }
+        } else if (!allowKnockbackGrace) {
+            KNOCKBACK_GRACE.remove(entity.getUuid());
+            if (entity instanceof ServerPlayerEntity player && !FROZEN_ANCHORS.containsKey(player.getUuid())) {
+                captureAnchor(player);
+            }
+        }
+
+        if (entity instanceof ServerPlayerEntity player) {
             if (!hadVisual && source.applyFrozenVisualTint) {
                 SYNCED_PLAYER_ENTITY_IDS.put(player.getUuid(), player.getId());
                 if (player.getEntityWorld().getServer() != null) {
@@ -66,8 +77,26 @@ public final class FreezeSystem {
         }
     }
 
+    private static void captureAnchor(ServerPlayerEntity player) {
+        Entity anchorEntity = player.hasVehicle() && player.getRootVehicle() != null ? player.getRootVehicle() : player;
+        FROZEN_ANCHORS.put(player.getUuid(), new FrozenAnchor(
+                player.getEntityWorld().getRegistryKey(),
+                anchorEntity.getX(), anchorEntity.getY(), anchorEntity.getZ(),
+                player.getYaw(), player.getPitch()));
+    }
+
+    public static void updateAnchor(ServerPlayerEntity player) {
+        if (player == null || !isFrozen(player.getUuid())) return;
+        KNOCKBACK_GRACE.remove(player.getUuid());
+        captureAnchor(player);
+    }
+
     public static FrozenAnchor getAnchor(UUID uuid) {
         return uuid == null ? null : FROZEN_ANCHORS.get(uuid);
+    }
+
+    public static boolean isMovementLocked(Entity entity) {
+        return entity != null && isFrozen(entity.getUuid()) && !KNOCKBACK_GRACE.containsKey(entity.getUuid());
     }
 
     public static void unfreeze(Entity entity, Source source) {
@@ -83,6 +112,7 @@ public final class FreezeSystem {
         if (map.isEmpty()) {
             FROZEN.remove(uuid);
             FROZEN_ANCHORS.remove(uuid);
+            KNOCKBACK_GRACE.remove(uuid);
         }
         if (hadVisual && !hasVisualFreeze(uuid)) {
             Integer entityId = SYNCED_PLAYER_ENTITY_IDS.remove(uuid);
@@ -102,6 +132,7 @@ public final class FreezeSystem {
             if (entry.getValue().isEmpty()) {
                 it.remove();
                 FROZEN_ANCHORS.remove(uuid);
+                KNOCKBACK_GRACE.remove(uuid);
             }
             if (hadVisual && !hasVisualFreeze(uuid)) {
                 Integer entityId = SYNCED_PLAYER_ENTITY_IDS.remove(uuid);
@@ -147,6 +178,26 @@ public final class FreezeSystem {
     }
 
     public static void serverTick(MinecraftServer server) {
+        if (!KNOCKBACK_GRACE.isEmpty()) {
+            Iterator<Map.Entry<UUID, Integer>> gIt = KNOCKBACK_GRACE.entrySet().iterator();
+            while (gIt.hasNext()) {
+                Map.Entry<UUID, Integer> gEntry = gIt.next();
+                int next = gEntry.getValue() - 1;
+                if (next <= 0) {
+                    UUID uuid = gEntry.getKey();
+                    gIt.remove();
+                    if (server != null && isFrozen(uuid)) {
+                        ServerPlayerEntity p = server.getPlayerManager().getPlayer(uuid);
+                        if (p != null && p.isAlive()) {
+                            captureAnchor(p);
+                        }
+                    }
+                } else {
+                    gEntry.setValue(next);
+                }
+            }
+        }
+
         Iterator<Map.Entry<UUID, EnumMap<Source, Integer>>> it = FROZEN.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<UUID, EnumMap<Source, Integer>> entry = it.next();
@@ -165,6 +216,7 @@ public final class FreezeSystem {
             if (map.isEmpty()) {
                 it.remove();
                 FROZEN_ANCHORS.remove(uuid);
+                KNOCKBACK_GRACE.remove(uuid);
             }
             if (hadVisual && !hasVisualFreeze(uuid)) {
                 Integer entityId = SYNCED_PLAYER_ENTITY_IDS.remove(uuid);
@@ -174,15 +226,42 @@ public final class FreezeSystem {
             }
         }
 
-        if (server != null && !FROZEN_ANCHORS.isEmpty()) {
+        if (server != null && !FROZEN.isEmpty()) {
             for (UUID uuid : FROZEN.keySet()) {
                 ServerPlayerEntity player = server.getPlayerManager().getPlayer(uuid);
                 if (player == null || !player.isAlive()) continue;
+                com.yppowers.mixin.FreezeNetworkAccess netAccess =
+                        (com.yppowers.mixin.FreezeNetworkAccess) player.networkHandler;
+                netAccess.yppowers$clearFloatingTicks();
+                if (KNOCKBACK_GRACE.containsKey(uuid)) continue;
+
                 FrozenAnchor anchor = FROZEN_ANCHORS.get(uuid);
+                if (anchor == null || !player.getEntityWorld().getRegistryKey().equals(anchor.worldKey())) {
+                    captureAnchor(player);
+                    anchor = FROZEN_ANCHORS.get(uuid);
+                }
                 if (anchor == null) continue;
+
+                if (player.hasVehicle() && player.getRootVehicle() != null && player.getRootVehicle() != player) {
+                    Entity root = player.getRootVehicle();
+                    root.setVelocity(Vec3d.ZERO);
+                    if (player.getEntityWorld().getRegistryKey().equals(anchor.worldKey())) {
+                        double dx = root.getX() - anchor.x();
+                        double dy = root.getY() - anchor.y();
+                        double dz = root.getZ() - anchor.z();
+                        if (dx * dx + dy * dy + dz * dz > 0.0025) {
+                            root.refreshPositionAndAngles(anchor.x(), anchor.y(), anchor.z(), anchor.yaw(), anchor.pitch());
+                            player.networkHandler.sendPacket(
+                                    net.minecraft.network.packet.s2c.play.VehicleMoveS2CPacket.fromVehicle(root));
+                        }
+                    }
+                    continue;
+                }
+
                 player.setVelocity(Vec3d.ZERO);
                 ((com.yppowers.mixin.EntityVelocityAccessor) player).invokeYppowersScheduleVelocityUpdate();
-                if (player.getEntityWorld().getRegistryKey().equals(anchor.worldKey())) {
+                if (player.getEntityWorld().getRegistryKey().equals(anchor.worldKey())
+                        && !netAccess.yppowers$hasPendingTeleport()) {
                     double dx = player.getX() - anchor.x();
                     double dy = player.getY() - anchor.y();
                     double dz = player.getZ() - anchor.z();
@@ -205,6 +284,7 @@ public final class FreezeSystem {
         boolean hadVisual = hasVisualFreeze(uuid);
         FROZEN.remove(uuid);
         FROZEN_ANCHORS.remove(uuid);
+        KNOCKBACK_GRACE.remove(uuid);
         Integer entityId = SYNCED_PLAYER_ENTITY_IDS.remove(uuid);
         if (hadVisual && entityId != null && server != null) {
             YPNetworking.broadcastTimeStopVisual(server, entityId, false);
@@ -220,11 +300,13 @@ public final class FreezeSystem {
         FROZEN.clear();
         SYNCED_PLAYER_ENTITY_IDS.clear();
         FROZEN_ANCHORS.clear();
+        KNOCKBACK_GRACE.clear();
     }
 
     public static void clearAll() {
         FROZEN.clear();
         SYNCED_PLAYER_ENTITY_IDS.clear();
         FROZEN_ANCHORS.clear();
+        KNOCKBACK_GRACE.clear();
     }
 }

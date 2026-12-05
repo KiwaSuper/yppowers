@@ -319,12 +319,16 @@ public final class SpideyPower extends Power {
 
     @Override
     public float modifyOutgoingDamage(ServerPlayerEntity attacker, Entity target, DamageSource source, float amount) {
-        return rageTicks.getOrDefault(attacker.getUuid(), 0) > 0 ? amount * 1.22f : amount;
+        return rageTicks.getOrDefault(attacker.getUuid(), 0) > 0 ? amount * 1.30f : amount;
     }
 
     @Override
     public void onServerTick(MinecraftServer server) {
         if (clouds.isEmpty()) return;
+        if (GraceSystem.isActive(server)) {
+            clouds.clear();
+            return;
+        }
         Iterator<WebCloud> it = clouds.iterator();
         while (it.hasNext()) {
             WebCloud cloud = it.next();
@@ -405,8 +409,9 @@ public final class SpideyPower extends Power {
         }
 
         // Auto Cobweb MLG
+        boolean fallingFast = player.getMovement().y < -0.35 || player.getVelocity().y < -0.4;
         if (!GraceSystem.isActive(server) && isAutoMlgEnabled(player) && !player.isOnGround() && player.fallDistance >= cfg.mlgFallThreshold
-                && player.getVelocity().y < -0.4 && !CooldownSystem.get(server).isOnCooldown(uuid, CD_MLG)) {
+                && fallingFast && !CooldownSystem.get(server).isOnCooldown(uuid, CD_MLG)) {
             BlockPos feet = player.getBlockPos();
             for (int dy = 1; dy <= cfg.mlgSearchRadius; dy++) {
                 BlockPos below = feet.down(dy);

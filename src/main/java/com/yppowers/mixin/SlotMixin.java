@@ -25,7 +25,8 @@ public abstract class SlotMixin {
             return;
         }
         if (SoulboundItemSystem.isSoulbound(stack) && !ArtifactSpawnSystem.isAllowedStorageInventory(this.inventory)) {
-            if (ItemMarkerUtil.hasFlag(stack, "YPInfiniteFuel") && this.inventory instanceof AbstractFurnaceBlockEntity) {
+            if (ItemMarkerUtil.hasFlag(stack, "YPInfiniteFuel") && this.inventory instanceof AbstractFurnaceBlockEntity furnace) {
+                com.yppowers.power.firegod.FireGodPower.recordFurnaceEmber(stack, furnace);
                 return;
             }
             cir.setReturnValue(false);

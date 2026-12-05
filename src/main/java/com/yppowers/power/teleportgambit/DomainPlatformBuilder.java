@@ -17,26 +17,37 @@ final class DomainPlatformBuilder {
 
     static void ensureArenaBuilt(ServerWorld domainWorld, int centerX, int centerZ) {
         if (domainWorld == null) return;
-        // Quick marker check: if center floor is already quartz/obsidian, arena is ready.
-        if (domainWorld.getBlockState(new BlockPos(centerX, FLOOR_Y, centerZ)).isOf(Blocks.QUARTZ_BLOCK)) {
-            return;
-        }
         int rSq = ARENA_RADIUS * ARENA_RADIUS;
         int innerSq = (ARENA_RADIUS - 2) * (ARENA_RADIUS - 2);
+        var obsidian = Blocks.OBSIDIAN.getDefaultState();
+        var cryingObsidian = Blocks.CRYING_OBSIDIAN.getDefaultState();
+        var quartz = Blocks.QUARTZ_BLOCK.getDefaultState();
+        var deepslateTiles = Blocks.DEEPSLATE_TILES.getDefaultState();
+        var bedrock = Blocks.BEDROCK.getDefaultState();
         for (int dx = -ARENA_RADIUS; dx <= ARENA_RADIUS; dx++) {
             for (int dz = -ARENA_RADIUS; dz <= ARENA_RADIUS; dz++) {
                 int dSq = dx * dx + dz * dz;
                 if (dSq > rSq) continue;
                 BlockPos floor = new BlockPos(centerX + dx, FLOOR_Y, centerZ + dz);
                 if (dSq >= innerSq) {
-                    domainWorld.setBlockState(floor, Blocks.OBSIDIAN.getDefaultState(), 2);
-                    domainWorld.setBlockState(floor.up(), Blocks.CRYING_OBSIDIAN.getDefaultState(), 2);
-                } else if ((dx == 0 && dz == 0) || (Math.abs(dx) % 8 == 0 && Math.abs(dz) % 8 == 0)) {
-                    domainWorld.setBlockState(floor, Blocks.QUARTZ_BLOCK.getDefaultState(), 2);
+                    if (domainWorld.getBlockState(floor) != obsidian) {
+                        domainWorld.setBlockState(floor, obsidian, 2);
+                    }
+                    BlockPos rim = floor.up();
+                    if (domainWorld.getBlockState(rim) != cryingObsidian) {
+                        domainWorld.setBlockState(rim, cryingObsidian, 2);
+                    }
                 } else {
-                    domainWorld.setBlockState(floor, Blocks.DEEPSLATE_TILES.getDefaultState(), 2);
+                    var desired = ((dx == 0 && dz == 0) || (Math.abs(dx) % 8 == 0 && Math.abs(dz) % 8 == 0))
+                            ? quartz : deepslateTiles;
+                    if (domainWorld.getBlockState(floor) != desired) {
+                        domainWorld.setBlockState(floor, desired, 2);
+                    }
                 }
-                domainWorld.setBlockState(floor.down(), Blocks.BEDROCK.getDefaultState(), 2);
+                BlockPos base = floor.down();
+                if (domainWorld.getBlockState(base) != bedrock) {
+                    domainWorld.setBlockState(base, bedrock, 2);
+                }
             }
         }
     }

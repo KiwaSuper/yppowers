@@ -38,6 +38,7 @@ public final class CombatUtil {
             return false;
         }
         if (target.isSpectator()) return false;
+        if (target instanceof ServerPlayerEntity sp && sp.isCreative()) return false;
         if (target.getCommandTags().contains(com.yppowers.power.shadowarcher.ShadowArcherPower.DISGUISE_TAG)) {
             return false;
         }

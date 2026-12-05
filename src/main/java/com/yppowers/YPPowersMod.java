@@ -87,6 +87,7 @@ public final class YPPowersMod implements ModInitializer {
             if (world.isClient() || !(player instanceof ServerPlayerEntity sp) || world.getServer() == null) {
                 return ActionResult.PASS;
             }
+            if (FreezeSystem.isFrozen(sp)) return ActionResult.FAIL;
             if (GrimoireSystem.isSkillsetActive(sp)) return ActionResult.PASS;
             Power power = PlayerDataStore.get(world.getServer()).getPower(sp);
             return power == null ? ActionResult.PASS : power.onUseItem(sp, hand);
@@ -96,6 +97,7 @@ public final class YPPowersMod implements ModInitializer {
             if (world.isClient() || !(player instanceof ServerPlayerEntity sp) || world.getServer() == null) {
                 return ActionResult.PASS;
             }
+            if (FreezeSystem.isFrozen(sp)) return ActionResult.FAIL;
             ActionResult artifactGuard = ArtifactSpawnSystem.guardBlockInteraction(sp, hand, hit.getBlockPos());
             if (artifactGuard != ActionResult.PASS) return artifactGuard;
             if (GrimoireSystem.isSkillsetActive(sp)) return ActionResult.PASS;
@@ -107,6 +109,7 @@ public final class YPPowersMod implements ModInitializer {
             if (world.isClient() || !(player instanceof ServerPlayerEntity sp) || world.getServer() == null) {
                 return ActionResult.PASS;
             }
+            if (FreezeSystem.isFrozen(sp)) return ActionResult.FAIL;
             if (GrimoireSystem.isSkillsetActive(sp)) return ActionResult.PASS;
             Power power = PlayerDataStore.get(world.getServer()).getPower(sp);
             return power == null ? ActionResult.PASS : power.onAttackEntity(sp, hand, entity);
@@ -116,6 +119,7 @@ public final class YPPowersMod implements ModInitializer {
             if (world.isClient() || !(player instanceof ServerPlayerEntity sp) || world.getServer() == null) {
                 return ActionResult.PASS;
             }
+            if (FreezeSystem.isFrozen(sp)) return ActionResult.FAIL;
             ActionResult artifactGuard = ArtifactSpawnSystem.guardEntityInteraction(sp, hand, entity);
             if (artifactGuard != ActionResult.PASS) return artifactGuard;
             if (GrimoireSystem.isSkillsetActive(sp)) return ActionResult.PASS;

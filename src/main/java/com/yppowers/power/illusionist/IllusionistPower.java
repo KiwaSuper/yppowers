@@ -361,7 +361,7 @@ public final class IllusionistPower extends Power {
     }
 
     private static void spawnHollowMoon(CelestialPull pull, int maxBlocks) {
-        int count = Math.min(maxBlocks, 160);
+        int count = Math.min(maxBlocks, 480);
         double goldenAngle = Math.PI * (3.0 - Math.sqrt(5.0));
         BlockState[] palette = {Blocks.END_STONE.getDefaultState(), Blocks.DEEPSLATE.getDefaultState(), Blocks.OBSIDIAN.getDefaultState()};
         for (int i = 0; i < count; i++) {

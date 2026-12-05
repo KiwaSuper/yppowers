@@ -65,6 +65,7 @@ public final class KitsunePower extends Power {
     private static final String CD_POUNCE = "kitsune_pounce";
     private static final String CD_DETONATE = "kitsune_detonate";
     private static final String CD_TRANSFORM = "kitsune_transform";
+    private static final String CD_TUNNEL = "kitsune_tunnel";
     private static final Identifier MOD_FOX_SPEED = Identifier.of(YPPowersMod.MOD_ID, "kitsune_fox_speed");
 
     private static final class FoxfireMark {
@@ -175,7 +176,16 @@ public final class KitsunePower extends Power {
                 }
                 yield cds.checkReady(player, CD_DETONATE, "Foxfire Detonation");
             }
-            case PRIMARY_ALT -> true;
+            case PRIMARY_ALT -> {
+                if (carriedEntities.containsKey(player.getUuid())) yield true;
+                if (findCarryTarget(player) != null) yield true;
+                if (!cds.checkReady(player, CD_TUNNEL, "Fox Tunnel")) yield false;
+                if (!hasTunnelableBlock(player)) {
+                    player.sendMessage(Text.literal("No target to carry or soft blocks to tunnel.").formatted(Formatting.YELLOW), true);
+                    yield false;
+                }
+                yield true;
+            }
             default -> false;
         };
     }
@@ -193,17 +203,8 @@ public final class KitsunePower extends Power {
         }
     }
 
-    private void handleCarryOrTunnel(ServerPlayerEntity player) {
-        if (!(player.getEntityWorld() instanceof ServerWorld world)) return;
-        UUID id = player.getUuid();
-        Entity current = carriedEntities.remove(id);
-        if (current != null) {
-            if (!current.isRemoved()) current.setNoGravity(false);
-            player.sendMessage(Text.literal("Released carried target.").formatted(Formatting.GRAY), true);
-            return;
-        }
-
-        // Carry nearest non-boss target in front of Kitsune; if none, carve a short Fox Tunnel ahead
+    private LivingEntity findCarryTarget(ServerPlayerEntity player) {
+        if (!(player.getEntityWorld() instanceof ServerWorld world)) return null;
         Box search = player.getBoundingBox().expand(4.0);
         LivingEntity best = null;
         double bestDistSq = 16.0;
@@ -217,6 +218,40 @@ public final class KitsunePower extends Power {
                 best = cand;
             }
         }
+        return best;
+    }
+
+    private static boolean isTunnelable(ServerWorld world, net.minecraft.util.math.BlockPos p) {
+        if (!TimeDomainManager.mayModifyBlock(world, p)) return false;
+        var st = world.getBlockState(p);
+        if (st.isAir() || !st.getFluidState().isEmpty() || TempBlockSystem.isProtectedBlock(world, p, st)) return false;
+        float hardness = st.getHardness(world, p);
+        return hardness >= 0.0f && hardness <= 2.5f;
+    }
+
+    private static boolean hasTunnelableBlock(ServerPlayerEntity player) {
+        if (!(player.getEntityWorld() instanceof ServerWorld world)) return false;
+        Vec3d look = CombatUtil.safeLook(player);
+        for (int step = 1; step <= 4; step++) {
+            net.minecraft.util.math.BlockPos base = net.minecraft.util.math.BlockPos.ofFloored(player.getEntityPos().add(look.multiply(step)));
+            for (int dy = 0; dy <= 1; dy++) {
+                if (isTunnelable(world, base.up(dy))) return true;
+            }
+        }
+        return false;
+    }
+
+    private void handleCarryOrTunnel(ServerPlayerEntity player) {
+        if (!(player.getEntityWorld() instanceof ServerWorld world)) return;
+        UUID id = player.getUuid();
+        Entity current = carriedEntities.remove(id);
+        if (current != null) {
+            if (!current.isRemoved()) current.setNoGravity(false);
+            player.sendMessage(Text.literal("Released carried target.").formatted(Formatting.GRAY), true);
+            return;
+        }
+
+        LivingEntity best = findCarryTarget(player);
         if (best != null) {
             best.setNoGravity(true);
             carriedEntities.put(id, best);
@@ -230,15 +265,16 @@ public final class KitsunePower extends Power {
             net.minecraft.util.math.BlockPos base = net.minecraft.util.math.BlockPos.ofFloored(player.getEntityPos().add(look.multiply(step)));
             for (int dy = 0; dy <= 1; dy++) {
                 net.minecraft.util.math.BlockPos p = base.up(dy);
-                if (!TimeDomainManager.mayModifyBlock(world, p)) continue;
-                var st = world.getBlockState(p);
-                if (!st.isAir() && !TempBlockSystem.isProtectedBlock(world, p, st)) {
+                if (isTunnelable(world, p)) {
                     world.setBlockState(p, Blocks.AIR.getDefaultState(), 2);
                     broken++;
                 }
             }
         }
         if (broken > 0) {
+            if (world.getServer() != null) {
+                CooldownSystem.get(world.getServer()).set(id, CD_TUNNEL, 40);
+            }
             VfxSystem.burst(world, "foxfire", ParticleTypes.SOUL_FIRE_FLAME, player.getEntityPos().add(look.multiply(2.0)), 14, 0.5, 0.05);
             VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.BLOCK_GRAVEL_BREAK, SoundCategory.PLAYERS, 1.0f, 0.9f);
         } else {
@@ -265,6 +301,7 @@ public final class KitsunePower extends Power {
             var scale = fox.getAttributeInstance(EntityAttributes.SCALE);
             if (scale != null) scale.setBaseValue(2.6);
             world.spawnEntity(fox);
+            com.yppowers.network.YPNetworking.sendMorphView(player, true, fox.getId(), 1.62f, 1.85f, "minecraft:fox");
         }
 
         boolean awakened = AwakeningSystem.isAwakened(world.getServer(), player.getUuid(), PowerId.KITSUNE);
@@ -293,6 +330,7 @@ public final class KitsunePower extends Power {
         if (form != null && form.avatar != null && !form.avatar.isRemoved()) {
             form.avatar.discard();
         }
+        com.yppowers.network.YPNetworking.sendMorphView(player, false, -1, 1.62f, 1.8f, "");
         EntityAttributeInstance speed = player.getAttributeInstance(EntityAttributes.MOVEMENT_SPEED);
         if (speed != null && speed.getModifier(MOD_FOX_SPEED) != null) speed.removeModifier(MOD_FOX_SPEED);
         player.removeStatusEffect(StatusEffects.INVISIBILITY);
@@ -514,6 +552,11 @@ public final class KitsunePower extends Power {
             }
             if (marks.isEmpty()) foxfire.remove(uuid);
         }
+    }
+
+    @Override
+    public void onGrimoireSuspend(ServerPlayerEntity player) {
+        endTransform(player, false);
     }
 
     @Override

@@ -63,14 +63,17 @@ public final class ArtifactSpawnSystem {
         return false;
     }
 
-    /** Prevents players from hiding artifacts inside Armor Stands, Allays, Item Frames, Decorated Pots, Shelves, or Chiseled Bookshelves. */
+    /** Prevents players from hiding artifacts or soulbound items inside Armor Stands, Allays, Item Frames, Decorated Pots, Shelves, or Chiseled Bookshelves. */
     public static ActionResult guardEntityInteraction(ServerPlayerEntity player, Hand hand, Entity target) {
         ItemStack held = player.getStackInHand(hand);
-        if (!isArtifact(held)) return ActionResult.PASS;
+        boolean artifact = isArtifact(held);
+        boolean soulbound = com.yppowers.system.SoulboundItemSystem.isSoulbound(held);
+        if (!artifact && !soulbound) return ActionResult.PASS;
         if (target instanceof ArmorStandEntity
                 || target instanceof AllayEntity
                 || target instanceof net.minecraft.entity.decoration.ItemFrameEntity) {
-            player.sendMessage(Text.literal("World Artifacts cannot be stored on " + target.getName().getString() + ".")
+            String label = artifact ? "World Artifacts" : "Soulbound items";
+            player.sendMessage(Text.literal(label + " cannot be stored on " + target.getName().getString() + ".")
                     .formatted(Formatting.RED), true);
             return ActionResult.FAIL;
         }
@@ -82,19 +85,24 @@ public final class ArtifactSpawnSystem {
         var state = world.getBlockState(pos);
         if (state.getBlock() instanceof net.minecraft.block.ShelfBlock) {
             for (int i = 0; i < 9; i++) {
-                if (isArtifact(player.getInventory().getStack(i))) {
-                    player.sendMessage(Text.literal("World Artifacts cannot be stored on a Shelf while in your hotbar.")
+                ItemStack slotStack = player.getInventory().getStack(i);
+                if (isArtifact(slotStack) || com.yppowers.system.SoulboundItemSystem.isSoulbound(slotStack)) {
+                    String label = isArtifact(slotStack) ? "World Artifacts" : "Soulbound items";
+                    player.sendMessage(Text.literal(label + " cannot be stored on a Shelf while in your hotbar.")
                             .formatted(Formatting.RED), true);
                     return ActionResult.FAIL;
                 }
             }
         }
         ItemStack held = player.getStackInHand(hand);
-        if (!isArtifact(held)) return ActionResult.PASS;
+        boolean artifact = isArtifact(held);
+        boolean soulbound = com.yppowers.system.SoulboundItemSystem.isSoulbound(held);
+        if (!artifact && !soulbound) return ActionResult.PASS;
         if (state.isOf(Blocks.DECORATED_POT) || state.isOf(Blocks.CHISELED_BOOKSHELF)
                 || state.isOf(Blocks.ENDER_CHEST) || state.isOf(Blocks.HOPPER)
                 || state.getBlock() instanceof net.minecraft.block.ShelfBlock) {
-            player.sendMessage(Text.literal("World Artifacts cannot be stored in that container.")
+            String label = artifact ? "World Artifacts" : "Soulbound items";
+            player.sendMessage(Text.literal(label + " cannot be stored in that container.")
                     .formatted(Formatting.RED), true);
             return ActionResult.FAIL;
         }

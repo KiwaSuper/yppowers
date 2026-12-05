@@ -362,9 +362,67 @@ public final class FireGodPower extends Power {
         endWitherForm(player);
     }
 
+    private record FurnaceEmberLoc(net.minecraft.registry.RegistryKey<net.minecraft.world.World> worldKey, BlockPos pos) {}
+    public static final String KEY_EMBER_OWNER = "YPOwnerUuid";
+    private static final Map<UUID, java.util.Set<FurnaceEmberLoc>> FURNACE_EMBERS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static void recordFurnaceEmber(ItemStack stack, net.minecraft.block.entity.AbstractFurnaceBlockEntity furnace) {
+        if (stack == null || furnace == null || !(furnace.getWorld() instanceof ServerWorld sw)) return;
+        String raw = ItemMarkerUtil.getString(stack, KEY_EMBER_OWNER, "");
+        if (raw == null || raw.isEmpty()) return;
+        try {
+            UUID ownerId = UUID.fromString(raw);
+            FURNACE_EMBERS.computeIfAbsent(ownerId, ignored -> java.util.concurrent.ConcurrentHashMap.newKeySet())
+                    .add(new FurnaceEmberLoc(sw.getRegistryKey(), furnace.getPos().toImmutable()));
+        } catch (IllegalArgumentException ignored) {}
+    }
+
+    public static boolean isOrphanedFurnaceEmber(ServerWorld world, ItemStack fuel) {
+        if (world == null || world.getServer() == null || !ItemMarkerUtil.hasFlag(fuel, "YPInfiniteFuel")) return false;
+        String raw = ItemMarkerUtil.getString(fuel, KEY_EMBER_OWNER, "");
+        if (raw == null || raw.isEmpty()) return false;
+        UUID ownerId;
+        try {
+            ownerId = UUID.fromString(raw);
+        } catch (IllegalArgumentException ex) {
+            return true;
+        }
+        MinecraftServer server = world.getServer();
+        if (com.yppowers.core.PlayerDataStore.get(server).getPowerId(ownerId) != PowerId.FIRE_GOD) {
+            return true;
+        }
+        ServerPlayerEntity owner = server.getPlayerManager().getPlayer(ownerId);
+        return owner != null && !SoulboundItemSystem.find(owner, PowerId.FIRE_GOD, EMBER_TAG).isEmpty();
+    }
+
+    private static void clearFurnaceEmber(MinecraftServer server, UUID ownerId) {
+        java.util.Set<FurnaceEmberLoc> locs = FURNACE_EMBERS.remove(ownerId);
+        if (locs == null || locs.isEmpty() || server == null) return;
+        String ownerStr = ownerId.toString();
+        for (FurnaceEmberLoc loc : locs) {
+            ServerWorld world = server.getWorld(loc.worldKey());
+            if (world == null) continue;
+            if (world.getBlockEntity(loc.pos()) instanceof net.minecraft.block.entity.AbstractFurnaceBlockEntity furnace) {
+                boolean changed = false;
+                for (int i = 0; i < furnace.size(); i++) {
+                    ItemStack s = furnace.getStack(i);
+                    if (!s.isEmpty() && ItemMarkerUtil.hasFlag(s, "YPInfiniteFuel")) {
+                        String tagOwner = ItemMarkerUtil.getString(s, KEY_EMBER_OWNER, "");
+                        if (tagOwner.isEmpty() || ownerStr.equals(tagOwner)) {
+                            furnace.setStack(i, ItemStack.EMPTY);
+                            changed = true;
+                        }
+                    }
+                }
+                if (changed) furnace.markDirty();
+            }
+        }
+    }
+
     @Override
     public void onServerStopped(MinecraftServer server) {
         WITHER_FORM_TICKS.clear();
+        FURNACE_EMBERS.clear();
     }
 
     @Override
@@ -404,6 +462,7 @@ public final class FireGodPower extends Power {
         endWitherForm(player);
         MinecraftServer server = player.getEntityWorld().getServer();
         if (server != null) {
+            clearFurnaceEmber(server, player.getUuid());
             SummonSystem.discardCategory(server, player.getUuid(), CAT_BLAZE);
             SummonSystem.discardCategory(server, player.getUuid(), CAT_WITHER);
         }
@@ -415,11 +474,19 @@ public final class FireGodPower extends Power {
     }
 
     private static void ensureEmber(ServerPlayerEntity player) {
-        SoulboundItemSystem.ensureEquippedOrPresent(player, PowerId.FIRE_GOD, EMBER_TAG, () -> {
+        ItemStack existing = SoulboundItemSystem.find(player, PowerId.FIRE_GOD, EMBER_TAG);
+        if (existing.isEmpty()) {
+            clearFurnaceEmber(player.getEntityWorld().getServer(), player.getUuid());
+        }
+        ItemStack ember = SoulboundItemSystem.ensureEquippedOrPresent(player, PowerId.FIRE_GOD, EMBER_TAG, () -> {
             ItemStack rod = new ItemStack(Items.BLAZE_ROD);
             rod.set(DataComponentTypes.CUSTOM_NAME, Text.literal("Ember of the Undying Flame").formatted(Formatting.GOLD, Formatting.BOLD));
             ItemMarkerUtil.setFlag(rod, "YPInfiniteFuel", true);
+            ItemMarkerUtil.setString(rod, KEY_EMBER_OWNER, player.getUuid().toString());
             return rod;
         });
+        if (!ember.isEmpty()) {
+            ItemMarkerUtil.setString(ember, KEY_EMBER_OWNER, player.getUuid().toString());
+        }
     }
 }

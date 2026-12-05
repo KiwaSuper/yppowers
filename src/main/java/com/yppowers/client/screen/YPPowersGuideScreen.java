@@ -91,12 +91,16 @@ public final class YPPowersGuideScreen extends Screen {
         int availW = Math.max(100, panelW - 20);
         boolean showAwake = ClientState.hud.hasActiveAwakening() && !ClientState.hud.grimoireSkillsetActive();
         if (showAwake) {
-            String label = "Activate Awakening [" + YPKeybinds.getBoundKeyLabel(AbilitySlot.AWAKENING) + "]";
+            String label = ClientState.hud.awakeningUnlocked()
+                    ? "Activate Awakening [" + YPKeybinds.getBoundKeyLabel(AbilitySlot.AWAKENING) + "]"
+                    : "Awakening Locked";
             int btnW = Math.min(190, (availW - 8) / 2 + 16);
-            this.addDrawableChild(ButtonWidget.builder(Text.literal(label), b -> {
+            ButtonWidget awakeBtn = ButtonWidget.builder(Text.literal(label), b -> {
                 YPClientNetworking.sendTrigger(AbilitySlot.AWAKENING);
                 this.close();
-            }).dimensions(nextX, btnY, btnW, 20).build());
+            }).dimensions(nextX, btnY, btnW, 20).build();
+            awakeBtn.active = ClientState.hud.awakeningUnlocked();
+            this.addDrawableChild(awakeBtn);
             nextX += btnW + 8;
             availW -= btnW + 8;
         }

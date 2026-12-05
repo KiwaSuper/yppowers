@@ -255,6 +255,7 @@ public final class YPNetworking {
                 if (p == null || !p.isAlive() || p.isRemoved() || p.isSpectator() || GrimoireSystem.isSkillsetActive(p)) return;
                 boolean unmorph = mobId == null || mobId.isBlank() || "human".equalsIgnoreCase(mobId);
                 if (!unmorph) {
+                    if (com.yppowers.system.FreezeSystem.isFrozen(p)) return;
                     if (GraceSystem.blockAbility(p)) return;
                     if (EnergySystem.get(context.server()).isBleeding(p.getUuid())) {
                         p.sendMessage(Text.literal("You are Bleeding. Morphing is disabled.").formatted(Formatting.RED), true);
@@ -275,7 +276,7 @@ public final class YPNetworking {
                         AwakeningSystem.clearPendingConfirmation(p.getUuid());
                         return;
                     }
-                    if (!p.isAlive() || p.isSpectator()) return;
+                    if (!p.isAlive() || p.isSpectator() || com.yppowers.system.FreezeSystem.isFrozen(p)) return;
                     if (GraceSystem.blockAbility(p) || GrimoireSystem.isSkillsetActive(p)) return;
                     if (EnergySystem.get(context.server()).isBleeding(p.getUuid())) return;
                     AwakeningSystem.confirmDestructiveAction(p);
@@ -286,7 +287,7 @@ public final class YPNetworking {
             String structureId = payload.structureId();
             context.server().execute(() -> {
                 ServerPlayerEntity p = context.player();
-                if (p == null || !p.isAlive() || p.isRemoved() || p.isSpectator()) return;
+                if (p == null || !p.isAlive() || p.isRemoved() || p.isSpectator() || com.yppowers.system.FreezeSystem.isFrozen(p)) return;
                 if (GraceSystem.blockAbility(p) || GrimoireSystem.isSkillsetActive(p)) return;
                 MinecraftServer server = p.getEntityWorld().getServer();
                 if (server == null || EnergySystem.get(server).isBleeding(p.getUuid())) return;
@@ -421,7 +422,7 @@ public final class YPNetworking {
         int maxCombatTicks = YPConfig.get().combat.durationTicks();
         boolean grimoireActive = GrimoireSystem.isSkillsetActive(player);
         boolean awakened = powerId != null && AwakeningSystem.isAwakened(server, player.getUuid(), powerId);
-        boolean hasActiveAwakening = power != null && (power.hasActiveAwakening() || power.supportsSlot(player, AbilitySlot.AWAKENING));
+        boolean hasActiveAwakening = power != null && power.hasActiveAwakening();
         int awakeCd = power == null ? 0 : cooldowns.getRemaining(player.getUuid(), power.awakeningCooldownKey());
         int awakeMaxCd = power == null ? 0 : cooldowns.getMaxDuration(player.getUuid(), power.awakeningCooldownKey());
         String ritualSummary = powerId == null ? "" : RitualSystem.progressSummary(server, player.getUuid(), powerId);

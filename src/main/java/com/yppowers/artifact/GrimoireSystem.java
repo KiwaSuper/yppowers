@@ -131,6 +131,8 @@ public final class GrimoireSystem {
 
             if (!hasItem && store.isGrimoireSkillsetEnabled(id)) {
                 store.setGrimoireSkillsetEnabled(id, false);
+                var power = com.yppowers.core.PlayerDataStore.get(server).getPower(player);
+                if (power != null && player.isAlive()) power.onGrimoireResume(player);
             }
 
             // Ambient light aura for Grimoire carrier

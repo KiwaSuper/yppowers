@@ -331,7 +331,7 @@ public final class BootsOfTheSkyPower extends Power {
                 stopFlight(player, false, "Flight: OFF");
                 return;
             }
-            if (player.getAbilities().flying) {
+            if (player.getAbilities().flying && !com.yppowers.system.TestModeSystem.isEnabled(player.getUuid())) {
                 f.chargeTicks = Math.max(0, f.chargeTicks - 1);
                 f.upkeepClock++;
                 if (f.upkeepClock >= 20) {

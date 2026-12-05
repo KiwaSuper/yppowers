@@ -100,7 +100,7 @@ public final class DomainManager {
         final int centerX;
         final Map<UUID, SavedLocation> origins = new HashMap<>();
         final Set<UUID> visitors = new HashSet<>();
-        int ticksRemaining = 20 * 45; // 45 seconds domain fight
+        int ticksRemaining = 20 * 60; // 60 seconds domain fight
 
         DomainSession(UUID ownerId, int slotIndex) {
             this.ownerId = ownerId;

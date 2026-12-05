@@ -75,7 +75,7 @@ public final class AwakeningConfig {
         goatRamDamage = ConfigMath.clamp(goatRamDamage, 1.0, 100.0, 8.5);
         goatYummyKebabWindowSeconds = ConfigMath.clamp(goatYummyKebabWindowSeconds, 5, 120, 30);
         goatYummyKebabGoal = ConfigMath.clamp(goatYummyKebabGoal, 1, 50, 10);
-        gambitStructureCooldownSeconds = ConfigMath.clamp(gambitStructureCooldownSeconds, 10, 3600, 240);
+        gambitStructureCooldownSeconds = ConfigMath.clamp(gambitStructureCooldownSeconds, 10, 86400, 240);
         gambitStructureSearchCooldownTicks = ConfigMath.clamp(gambitStructureSearchCooldownTicks, 10, 200, 40);
         gambitStructureSearchChunks = ConfigMath.clamp(gambitStructureSearchChunks, 16, 200, 100);
         timeDomainCooldownSeconds = ConfigMath.clamp(timeDomainCooldownSeconds, 5, 1200, 60);
