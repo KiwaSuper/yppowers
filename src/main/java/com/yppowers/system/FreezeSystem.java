@@ -1,5 +1,6 @@
 package com.yppowers.system;
 
+import com.yppowers.access.FreezeNetworkAccess;
 import com.yppowers.network.YPNetworking;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
@@ -230,8 +231,8 @@ public final class FreezeSystem {
             for (UUID uuid : FROZEN.keySet()) {
                 ServerPlayerEntity player = server.getPlayerManager().getPlayer(uuid);
                 if (player == null || !player.isAlive()) continue;
-                com.yppowers.mixin.FreezeNetworkAccess netAccess =
-                        (com.yppowers.mixin.FreezeNetworkAccess) player.networkHandler;
+                FreezeNetworkAccess netAccess =
+                        (FreezeNetworkAccess) player.networkHandler;
                 netAccess.yppowers$clearFloatingTicks();
                 if (KNOCKBACK_GRACE.containsKey(uuid)) continue;
 

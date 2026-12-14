@@ -48,6 +48,18 @@ public final class AwakeningConfig {
     public int falloutCooldownSeconds = 160;
     public int falloutLegionBonusCount = 3;
 
+    // Fallout Warrior — Toxic Bomb
+    public double falloutToxicBombDamage = 12.0;
+    public int falloutToxicBombRadius = 12;
+    public int falloutToxicBombPoisonTicks = 200;
+    public int falloutToxicBombPoisonAmplifier = 1;
+    public int falloutToxicBombCooldownSeconds = 90;
+    public double falloutToxicBombEnergyCost = 50.0;
+
+    // Fallout Warrior — empowered minions
+    public double falloutMinionHealthMultiplier = 2.0;
+    public double falloutMinionDamageMultiplier = 1.5;
+
     // Spidey — Web Storm
     public int spideyCooldownSeconds = 150;
     public int spideyStormRadius = 12;
@@ -86,6 +98,14 @@ public final class AwakeningConfig {
         shadowArcherVolleyCount = ConfigMath.clamp(shadowArcherVolleyCount, 3, 30, 9);
         falloutCooldownSeconds = ConfigMath.clamp(falloutCooldownSeconds, 10, 3600, 160);
         falloutLegionBonusCount = ConfigMath.clamp(falloutLegionBonusCount, 1, 10, 3);
+        falloutToxicBombDamage = ConfigMath.clamp(falloutToxicBombDamage, 1.0, 100.0, 12.0);
+        falloutToxicBombRadius = ConfigMath.clamp(falloutToxicBombRadius, 1, 64, 12);
+        falloutToxicBombPoisonTicks = ConfigMath.clamp(falloutToxicBombPoisonTicks, 0, 600, 200);
+        falloutToxicBombPoisonAmplifier = ConfigMath.clamp(falloutToxicBombPoisonAmplifier, 0, 5, 1);
+        falloutToxicBombCooldownSeconds = ConfigMath.clamp(falloutToxicBombCooldownSeconds, 10, 3600, 90);
+        falloutToxicBombEnergyCost = ConfigMath.clamp(falloutToxicBombEnergyCost, 0.0, 500.0, 50.0);
+        falloutMinionHealthMultiplier = ConfigMath.clamp(falloutMinionHealthMultiplier, 0.5, 10.0, 2.0);
+        falloutMinionDamageMultiplier = ConfigMath.clamp(falloutMinionDamageMultiplier, 0.5, 10.0, 1.5);
         spideyCooldownSeconds = ConfigMath.clamp(spideyCooldownSeconds, 10, 3600, 150);
         spideyStormRadius = ConfigMath.clamp(spideyStormRadius, 4, 24, 12);
         thorCooldownSeconds = ConfigMath.clamp(thorCooldownSeconds, 10, 3600, 150);

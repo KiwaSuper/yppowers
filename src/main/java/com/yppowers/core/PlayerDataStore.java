@@ -13,6 +13,8 @@ import net.minecraft.world.PersistentState;
 import net.minecraft.world.PersistentStateType;
 
 import java.util.EnumMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -24,6 +26,8 @@ import java.util.UUID;
 public final class PlayerDataStore extends PersistentState {
     private final Map<UUID, PowerId> assignments = new HashMap<>();
     private final Map<UUID, Map<PowerId, NbtCompound>> powerData = new HashMap<>();
+    private boolean selfHelpEnabled = false;
+    private final Set<UUID> selfHelpUsed = new HashSet<>();
 
     private static final Codec<PlayerDataStore> CODEC = Codec.PASSTHROUGH.xmap(
             dynamic -> {
@@ -88,6 +92,25 @@ public final class PlayerDataStore extends PersistentState {
         assignPower(player, null);
     }
 
+    public boolean isSelfHelpEnabled() {
+        return selfHelpEnabled;
+    }
+
+    public void setSelfHelpEnabled(boolean enabled) {
+        this.selfHelpEnabled = enabled;
+        markDirty();
+    }
+
+    public boolean hasUsedSelfHelp(UUID playerId) {
+        return playerId != null && selfHelpUsed.contains(playerId);
+    }
+
+    public void markSelfHelpUsed(UUID playerId) {
+        if (playerId != null && selfHelpUsed.add(playerId)) {
+            markDirty();
+        }
+    }
+
     /**
      * Returns the mutable persistent NBT bag scoped to {@code (playerId, powerId)}.
      * Call {@link #markDirty()} after mutating it.
@@ -126,11 +149,16 @@ public final class PlayerDataStore extends PersistentState {
             }
         });
         root.put("PowerData", dataNbt);
+        root.putBoolean("SelfHelpEnabled", selfHelpEnabled);
+        NbtCompound usedNbt = new NbtCompound();
+        for (UUID u : selfHelpUsed) usedNbt.putBoolean(u.toString(), true);
+        root.put("SelfHelpUsed", usedNbt);
         return root;
     }
 
     private static PlayerDataStore fromNbt(NbtCompound root) {
         PlayerDataStore store = new PlayerDataStore();
+        store.selfHelpEnabled = root.getBoolean("SelfHelpEnabled", false);
 
         NbtCompound assignedNbt = root.getCompoundOrEmpty("Assignments");
         for (String key : assignedNbt.getKeys()) {
@@ -158,6 +186,12 @@ public final class PlayerDataStore extends PersistentState {
                 if (!map.isEmpty()) store.powerData.put(uuid, map);
             } catch (IllegalArgumentException ignored) {
                 // Skip malformed UUIDs
+            }
+        }
+        NbtCompound usedNbt = root.getCompoundOrEmpty("SelfHelpUsed");
+        for (String key : usedNbt.getKeys()) {
+            if (usedNbt.getBoolean(key, false)) {
+                try { store.selfHelpUsed.add(UUID.fromString(key)); } catch (IllegalArgumentException ignored) {}
             }
         }
         return store;

@@ -1,6 +1,7 @@
 package com.yppowers.progression;
 
 import com.yppowers.YPPowersMod;
+import com.yppowers.artifact.GrimoireSystem;
 import com.yppowers.config.YPConfig;
 import com.yppowers.core.PlayerDataStore;
 import com.yppowers.core.Power;
@@ -67,8 +68,15 @@ public final class AwakeningSystem {
         }
 
         if (!isAwakened(server, player.getUuid(), power.id())) {
-            player.sendMessage(Text.literal("Awakening locked! Complete your Ritual first: "
-                    + RitualSystem.progressSummary(server, player.getUuid(), power.id())).formatted(Formatting.YELLOW), true);
+            if (!GrimoireSystem.hasGrimoire(player)) {
+                player.sendMessage(Text.literal("Carry the Grimoire of Light and activate this Awakening once to unlock it permanently.")
+                        .formatted(Formatting.GOLD), true);
+                return;
+            }
+            RitualStore.get(server).unlockAwakening(player.getUuid(), power.id());
+            player.sendMessage(Text.literal(power.id().displayName()
+                    + " Awakening permanently unlocked. You no longer need to carry the Grimoire for its moves.")
+                    .formatted(Formatting.AQUA), false);
             return;
         }
 

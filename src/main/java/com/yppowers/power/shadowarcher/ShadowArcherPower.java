@@ -6,6 +6,7 @@ import com.yppowers.core.AbilitySpec;
 import com.yppowers.core.PlayerDataStore;
 import com.yppowers.core.Power;
 import com.yppowers.core.PowerId;
+import com.yppowers.item.YPItems;
 import com.yppowers.mixin.EntityVelocityAccessor;
 import com.yppowers.network.YPNetworking;
 import com.yppowers.system.CombatUtil;
@@ -13,6 +14,7 @@ import com.yppowers.system.CooldownSystem;
 import com.yppowers.system.FlightSystem;
 import com.yppowers.system.TestModeSystem;
 import com.yppowers.system.VfxSystem;
+import com.yppowers.system.SoulboundItemSystem;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.component.type.ItemEnchantmentsComponent;
 import net.minecraft.enchantment.EnchantmentHelper;
@@ -20,10 +22,13 @@ import net.minecraft.enchantment.Enchantments;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.boss.WitherEntity;
+import net.minecraft.entity.boss.dragon.EnderDragonEntity;
+import net.minecraft.entity.mob.MobEntity;
+import net.minecraft.entity.mob.WardenEntity;
 import net.minecraft.entity.SpawnReason;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
-import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.entity.projectile.ArrowEntity;
 import net.minecraft.entity.projectile.FireballEntity;
 import net.minecraft.entity.projectile.PersistentProjectileEntity;
@@ -68,6 +73,7 @@ public final class ShadowArcherPower extends Power {
     private static final String CD_MORPH_SECONDARY = "shadow_archer_morph_h";
     private static final String CD_ARROW_SWAP = "shadow_archer_arrow_swap";
     private static final String NBT_KILLS = "MobKills";
+    private static final String DUSKFALL_TAG = "shadow_archer_duskfall";
     public static final String DISGUISE_TAG = "yppowers_morph_disguise";
 
     private static final class ActiveMorph {
@@ -80,6 +86,7 @@ public final class ShadowArcherPower extends Power {
     }
 
     private static final Map<UUID, ActiveMorph> ACTIVE_MORPHS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<UUID, Set<UUID>> DOMINION_MOBS = new java.util.concurrent.ConcurrentHashMap<>();
 
     private final SpecialArrowHandler arrowHandler = new SpecialArrowHandler();
 
@@ -102,27 +109,103 @@ public final class ShadowArcherPower extends Power {
     }
 
     @Override
-    public void onAwakeningActivate(ServerPlayerEntity player) {
+    public boolean hasPassiveAwakening() {
+        return true;
+    }
+
+    @Override
+    public void onAwakeningTick(ServerPlayerEntity player) {
         if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
-        var cfg = YPConfig.get().awakenings;
-        Vec3d look = CombatUtil.safeLook(player);
-        int count = cfg.shadowArcherVolleyCount;
-        for (int i = 0; i < count; i++) {
-            double spread = (i - (count - 1) / 2.0) * 4.5;
-            Vec3d dir = look.rotateY((float) Math.toRadians(spread)).normalize();
-            ArrowEntity arrow = new ArrowEntity(world, player, new ItemStack(Items.ARROW), null);
-            arrow.setPosition(player.getEyePos().add(dir.multiply(0.8)));
-            arrow.setVelocity(dir.multiply(2.8));
-            arrow.addCommandTag("yppowers_arrow_child");
-            arrow.pickupType = PersistentProjectileEntity.PickupPermission.CREATIVE_ONLY;
-            world.spawnEntity(arrow);
+        Set<UUID> recruited = DOMINION_MOBS.computeIfAbsent(player.getUuid(), k -> new HashSet<>());
+        // Maintain existing recruited mobs (prevent targeting owner/allies, assist owner)
+        LivingEntity ownerTarget = player.getAttacking() != null ? player.getAttacking() : player.getAttacker();
+        var it = recruited.iterator();
+        while (it.hasNext()) {
+            Entity ent = world.getEntity(it.next());
+            if (!(ent instanceof MobEntity mob) || !mob.isAlive() || mob.isRemoved()) {
+                it.remove();
+                continue;
+            }
+            if (mob.getTarget() != null && !CombatUtil.canHarm(player, mob.getTarget())) {
+                mob.setTarget(null);
+            }
+            if (mob.getTarget() == null && ownerTarget != null && ownerTarget.isAlive() && CombatUtil.canHarm(player, ownerTarget)) {
+                mob.setTarget(ownerTarget);
+            }
+            double distSq = mob.squaredDistanceTo(player);
+            if (distSq > 100.0 && distSq < 1024.0 && mob.getTarget() == null) {
+                mob.getNavigation().startMovingTo(player, 1.15);
+            }
         }
-        if (!TestModeSystem.isEnabled(player.getUuid())) {
-            CooldownSystem.get(world.getServer()).setPersistent(player.getUuid(), awakeningCooldownKey(), cfg.shadowArcherCooldownSeconds * 20);
+        // Recruit up to 16 nearby non-boss mobs every 20 ticks within 32 blocks
+        if (world.getServer().getTicks() % 20 != 0) return;
+        Box area = player.getBoundingBox().expand(32.0);
+        int added = 0;
+        for (MobEntity mob : world.getEntitiesByClass(MobEntity.class, area, Entity::isAlive)) {
+            if (added >= 16) break;
+            if (mob instanceof EnderDragonEntity || mob instanceof WitherEntity || mob instanceof WardenEntity) continue;
+            if (recruited.contains(mob.getUuid())) continue;
+            if (ACTIVE_MORPHS.values().stream().anyMatch(m -> m.disguise == mob)) continue;
+            if (mob.getTarget() != null && !CombatUtil.canHarm(player, mob.getTarget())) {
+                mob.setTarget(null);
+            }
+            recruited.add(mob.getUuid());
+            added++;
         }
-        VfxSystem.burst(world, ParticleTypes.PORTAL, player.getEyePos(), 24, 0.5, 0.12);
-        VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.ENTITY_ARROW_SHOOT, SoundCategory.PLAYERS, 1.4f, 0.75f);
-        player.sendMessage(Text.literal("SHADOW BARRAGE!").formatted(Formatting.LIGHT_PURPLE, Formatting.BOLD), true);
+    }
+
+    private void releaseDominion(ServerPlayerEntity player) {
+        Set<UUID> recruited = DOMINION_MOBS.remove(player.getUuid());
+        if (recruited == null || !(player.getEntityWorld() instanceof ServerWorld world)) return;
+        for (UUID mobId : recruited) {
+            if (world.getEntity(mobId) instanceof MobEntity mob) {
+                mob.setTarget(null);
+            }
+        }
+    }
+
+    @Override
+    public void onAwakeningActivate(ServerPlayerEntity player) {
+        mountLookedAtMob(player);
+    }
+
+    private void mountLookedAtMob(ServerPlayerEntity player) {
+        if (!(player.getEntityWorld() instanceof ServerWorld world)) return;
+        double range = 16.0;
+        Vec3d start = player.getEyePos();
+        Vec3d look = player.getRotationVector();
+        Vec3d end = start.add(look.x * range, look.y * range, look.z * range);
+        net.minecraft.util.hit.HitResult hit = player.raycast(range, 0.0f, false);
+        double maxDist = hit.getType() == net.minecraft.util.hit.HitResult.Type.MISS
+                ? range * range
+                : start.squaredDistanceTo(hit.getPos());
+        net.minecraft.util.math.Box search = player.getBoundingBox().stretch(look.x * range, look.y * range, look.z * range).expand(2.0);
+        net.minecraft.entity.Entity best = null;
+        double bestDistance = maxDist;
+        for (net.minecraft.entity.Entity mob : world.getEntitiesByClass(net.minecraft.entity.Entity.class, search,
+                e -> e.isAlive() && !e.isRemoved() && e != player)) {
+            net.minecraft.util.math.Box mobBox = mob.getBoundingBox().expand(0.5);
+            if (mobBox.getAverageSideLength() <= 0.0) continue;
+            var boxHit = mobBox.raycast(start, end);
+            if (boxHit.isEmpty()) continue;
+            double distance = start.squaredDistanceTo(boxHit.get());
+            if (distance > maxDist) continue;
+            if (distance < bestDistance) { bestDistance = distance; best = mob; }
+        }
+        if (best == null) {
+            player.sendMessage(Text.literal("Look directly at a mob to ride it.").formatted(Formatting.RED), true);
+            return;
+        }
+        if (player.isSneaking()) player.setSneaking(false);
+        if (!player.startRiding(best)) {
+            player.sendMessage(Text.literal("That mob cannot carry a rider.").formatted(Formatting.RED), true);
+            return;
+        }
+        if (player.getEntityWorld() instanceof ServerWorld w) {
+            w.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.ENTITY_PLAYER_BURP, SoundCategory.PLAYERS, 0.8f, 0.8f);
+        }
+        player.sendMessage(Text.literal("Riding " + best.getName().getString() + ". Press sneak to dismount.")
+                .formatted(Formatting.AQUA, Formatting.BOLD), true);
     }
 
     @Override
@@ -497,11 +580,6 @@ public final class ShadowArcherPower extends Power {
         }
     }
 
-    @Override
-    public void onAssign(ServerPlayerEntity player) {
-        YPNetworking.sendMorphCatalog(player, getKilledMobs(player));
-    }
-
     private static void detonateMorphFireball(ServerWorld world, FireballEntity fb, Entity directHit, boolean isGhast) {
         if (fb.isRemoved()) return;
         if (world.getServer() == null || com.yppowers.system.GraceSystem.isActive(world.getServer())
@@ -530,8 +608,15 @@ public final class ShadowArcherPower extends Power {
     }
 
     @Override
+    public void onAssign(ServerPlayerEntity player) {
+        YPNetworking.sendMorphCatalog(player, getKilledMobs(player));
+        ensureDuskfall(player);
+    }
+
+    @Override
     public void onJoin(ServerPlayerEntity player) {
         YPNetworking.sendMorphCatalog(player, getKilledMobs(player));
+        ensureDuskfall(player);
         ActiveMorph morph = ACTIVE_MORPHS.get(player.getUuid());
         if (morph != null && morph.disguise != null && !morph.disguise.isRemoved()) {
             YPNetworking.sendMorphView(player, true, morph.disguise.getId(),
@@ -542,7 +627,13 @@ public final class ShadowArcherPower extends Power {
     }
 
     @Override
+    public void onRespawn(ServerPlayerEntity newPlayer, ServerPlayerEntity oldPlayer) {
+        ensureDuskfall(newPlayer);
+    }
+
+    @Override
     public void onDisconnect(ServerPlayerEntity player) {
+        releaseDominion(player);
         clearMorph(player, false);
         arrowHandler.clearPlayer(player.getUuid());
     }
@@ -565,14 +656,37 @@ public final class ShadowArcherPower extends Power {
 
     @Override
     public void onServerStopped(MinecraftServer server) {
+        DOMINION_MOBS.clear();
         ACTIVE_MORPHS.clear();
         arrowHandler.clearAll();
     }
 
     @Override
     public void onRemove(ServerPlayerEntity player) {
+        releaseDominion(player);
         clearMorph(player, false);
         arrowHandler.clearPlayer(player.getUuid());
+    }
+
+    @Override
+    public boolean shouldPreventDrop(ServerPlayerEntity player, ItemStack stack) {
+        return SoulboundItemSystem.isSoulbound(stack, PowerId.SHADOW_ARCHER, DUSKFALL_TAG);
+    }
+
+    private void ensureDuskfall(ServerPlayerEntity player) {
+        SoulboundItemSystem.ensureEquippedOrPresent(player, PowerId.SHADOW_ARCHER, DUSKFALL_TAG, () -> {
+            ItemStack bow = new ItemStack(YPItems.DUSKFALL_BOW);
+            bow.set(DataComponentTypes.CUSTOM_NAME, Text.literal("Duskfall").formatted(Formatting.LIGHT_PURPLE, Formatting.BOLD));
+            var reg = player.getRegistryManager().getOrThrow(RegistryKeys.ENCHANTMENT);
+            EnchantmentHelper.apply(bow, builder -> {
+                builder.add(reg.getOrThrow(Enchantments.POWER), 5);
+                builder.add(reg.getOrThrow(Enchantments.PUNCH), 2);
+                builder.add(reg.getOrThrow(Enchantments.FLAME), 1);
+                builder.add(reg.getOrThrow(Enchantments.UNBREAKING), 3);
+                builder.add(reg.getOrThrow(Enchantments.INFINITY), 1);
+            });
+            return bow;
+        });
     }
 
     private Set<String> getKilledMobs(ServerPlayerEntity player) {

@@ -44,6 +44,17 @@ public final class YPItems {
                     .rarity(Rarity.EPIC))
     );
 
+    public static final Identifier DUSKFALL_BOW_ID = Identifier.of(YPPowersMod.MOD_ID, "duskfall_bow");
+    public static final Item DUSKFALL_BOW = Registry.register(
+            Registries.ITEM,
+            DUSKFALL_BOW_ID,
+            new Item(new Item.Settings()
+                    .registryKey(RegistryKey.of(RegistryKeys.ITEM, DUSKFALL_BOW_ID))
+                    .maxCount(1)
+                    .fireproof()
+                    .rarity(Rarity.RARE))
+    );
+
     private YPItems() {}
 
     public static void initialize() {

@@ -1,5 +1,6 @@
 package com.yppowers.mixin;
 
+import com.yppowers.access.FreezeNetworkAccess;
 import com.yppowers.system.FreezeSystem;
 import net.minecraft.entity.Entity;
 import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
@@ -16,6 +17,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(ServerPlayNetworkHandler.class)
 public abstract class ServerPlayNetworkHandlerMixin implements FreezeNetworkAccess {
+
     @Shadow public ServerPlayerEntity player;
     @Shadow private Vec3d requestedTeleportPos;
     @Shadow private boolean floating;

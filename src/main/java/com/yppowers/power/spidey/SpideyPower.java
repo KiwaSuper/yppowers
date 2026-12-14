@@ -102,33 +102,33 @@ public final class SpideyPower extends Power {
 
     @Override
     public boolean hasActiveAwakening() {
+        return false;
+    }
+
+    @Override
+    public boolean hasPassiveAwakening() {
         return true;
     }
 
     @Override
-    public void onAwakeningActivate(ServerPlayerEntity player) {
-        if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
-        var cfg = YPConfig.get().awakenings;
-        int rad = cfg.spideyStormRadius;
-        Box area = player.getBoundingBox().expand(rad);
-        int trapped = 0;
-        for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, area, e -> CombatUtil.canHarm(player, e))) {
-            if (target.getEntityPos().distanceTo(player.getEntityPos()) > rad) continue;
-            target.damage(world, world.getDamageSources().indirectMagic(player, player), 8.0f);
-            target.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, 140, 3));
-            target.addStatusEffect(new StatusEffectInstance(StatusEffects.POISON, 120, 1));
-            BlockPos bp = target.getBlockPos();
-            if (TimeDomainManager.mayModifyBlock(world, bp) && world.getBlockState(bp).isAir()) {
-                TempBlockSystem.setTemporary(world, bp, Blocks.COBWEB.getDefaultState(), 140, "spidey_storm", false, null);
+    public void onAwakeningTick(ServerPlayerEntity player) {
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server == null || GraceSystem.isActive(server)) return;
+        if (!player.isAlive()) return;
+        // Regeneration II is deliberately refreshed in short leases. Once the power is removed
+        // it expires naturally within two seconds rather than deleting a potion effect.
+        player.addStatusEffect(new StatusEffectInstance(StatusEffects.REGENERATION, 40, 1, false, false, true));
+        if (player.horizontalCollision && player.getMovement().horizontalLengthSquared() > 0.01
+                && player.isSprinting() && !player.isTouchingWater()
+                && player.getEntityWorld() instanceof ServerWorld world) {
+            Vec3d vel = player.getVelocity();
+            double climb = 0.34;
+            player.setVelocity(vel.x, Math.min(climb, Math.max(vel.y, climb)), vel.z);
+            ((EntityVelocityAccessor) player).invokeYppowersScheduleVelocityUpdate();
+            if (player.age % 6 == 0) {
+                world.spawnParticles(ParticleTypes.CRIT, player.getX(), player.getBodyY(0.5), player.getZ(), 3, 0.18, 0.2, 0.18, 0.02);
             }
-            trapped++;
         }
-        if (!TestModeSystem.isEnabled(player.getUuid())) {
-            CooldownSystem.get(world.getServer()).setPersistent(player.getUuid(), awakeningCooldownKey(), cfg.spideyCooldownSeconds * 20);
-        }
-        VfxSystem.shockwave(world, ParticleTypes.CLOUD, ParticleTypes.ITEM_SLIME, player.getEntityPos().add(0, 0.5, 0), rad, 42);
-        VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.ENTITY_SPIDER_AMBIENT, SoundCategory.PLAYERS, 1.4f, 0.6f);
-        player.sendMessage(Text.literal("WEB STORM! Ensnared " + trapped + " target(s)!").formatted(Formatting.RED, Formatting.BOLD), true);
     }
 
     @Override

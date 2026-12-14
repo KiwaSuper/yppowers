@@ -69,6 +69,52 @@ final class PowerCommands {
                     return 1;
                 }));
 
+        yp.then(CommandManager.literal("self-help")
+                .then(CommandManager.literal("enable")
+                        .requires(YPCommands::isOp)
+                        .executes(ctx -> {
+                            PlayerDataStore.get(ctx.getSource().getServer()).setSelfHelpEnabled(true);
+                            ctx.getSource().sendFeedback(() -> Text.literal("Self-help power assignment enabled (one-time use per player).")
+                                    .formatted(Formatting.GREEN), true);
+                            return 1;
+                        }))
+                .then(CommandManager.literal("disable")
+                        .requires(YPCommands::isOp)
+                        .executes(ctx -> {
+                            PlayerDataStore.get(ctx.getSource().getServer()).setSelfHelpEnabled(false);
+                            ctx.getSource().sendFeedback(() -> Text.literal("Self-help power assignment disabled.")
+                                    .formatted(Formatting.YELLOW), true);
+                            return 1;
+                        }))
+                .then(CommandManager.argument("power", StringArgumentType.word())
+                        .suggests((ctx, builder) -> {
+                            for (PowerId id : PowerId.values()) builder.suggest(id.id());
+                            return builder.buildFuture();
+                        })
+                        .executes(ctx -> {
+                            ServerPlayerEntity self = ctx.getSource().getPlayerOrThrow();
+                            PlayerDataStore store = PlayerDataStore.get(ctx.getSource().getServer());
+                            if (!store.isSelfHelpEnabled()) {
+                                ctx.getSource().sendError(Text.literal("Self-help power assignment is currently disabled.").formatted(Formatting.RED));
+                                return 0;
+                            }
+                            if (store.hasUsedSelfHelp(self.getUuid())) {
+                                ctx.getSource().sendError(Text.literal("You have already used your one-time self-help power assignment.").formatted(Formatting.RED));
+                                return 0;
+                            }
+                            String raw = StringArgumentType.getString(ctx, "power");
+                            PowerId id = PowerId.fromId(raw);
+                            if (id == null) {
+                                ctx.getSource().sendError(Text.literal("Unknown power: " + raw).formatted(Formatting.RED));
+                                return 0;
+                            }
+                            store.assignPower(self, id);
+                            store.markSelfHelpUsed(self.getUuid());
+                            ctx.getSource().sendFeedback(() -> Text.literal("Assigned " + id.displayName()
+                                    + " to yourself (one-time self-help used).").formatted(Formatting.GREEN), false);
+                            return 1;
+                        })));
+
         yp.then(CommandManager.literal("power")
                 .then(CommandManager.literal("assign")
                         .requires(YPCommands::isOp)

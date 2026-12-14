@@ -19,6 +19,8 @@ import net.minecraft.component.type.ItemEnchantmentsComponent;
 import net.minecraft.enchantment.EnchantmentHelper;
 import net.minecraft.enchantment.Enchantments;
 import net.minecraft.entity.EntityType;
+import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.damage.DamageTypes;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.LightningEntity;
 import net.minecraft.entity.LivingEntity;
@@ -353,6 +355,14 @@ public final class BootsOfTheSkyPower extends Power {
             if (awakened) rechargeRate *= 2.0;
             f.chargeTicks = Math.min(maxCharge, f.chargeTicks + rechargeRate);
         }
+    }
+
+    @Override
+    public float modifyIncomingDamage(ServerPlayerEntity player, DamageSource source, float amount) {
+        if (source.isOf(DamageTypes.FLY_INTO_WALL) && player.isGliding() && isWearingMarkedBoots(player)) {
+            return 0.0f;
+        }
+        return amount;
     }
 
     @Override

@@ -89,30 +89,36 @@ public final class FalloutWarriorPower extends Power {
     public void onAwakeningActivate(ServerPlayerEntity player) {
         if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
         var cfg = YPConfig.get().awakenings;
-        PowerConfigs.FalloutWarrior fCfg = YPConfig.get().powers.falloutWarrior;
-        for (int i = 0; i < cfg.falloutLegionBonusCount; i++) {
-            double angle = (Math.PI * 2.0 * i) / Math.max(1, cfg.falloutLegionBonusCount);
-            VindicatorEntity v = EntityType.VINDICATOR.create(world, SpawnReason.TRIGGERED);
-            if (v == null) continue;
-            v.equipStack(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_AXE));
-            v.setEquipmentDropChance(EquipmentSlot.MAINHAND, 0.0f);
-            v.setCustomName(Text.literal("Nuclear Legionnaire").formatted(Formatting.GREEN, Formatting.BOLD));
-            v.setCustomNameVisible(true);
-            v.setPersistent();
-            setBaseAttr(v, EntityAttributes.MAX_HEALTH, fCfg.defenderHealth * 1.6);
-            v.setHealth(v.getMaxHealth());
-            v.addStatusEffect(new StatusEffectInstance(StatusEffects.STRENGTH, fCfg.minionLifespanTicks, 1, false, false));
-            v.refreshPositionAndAngles(player.getX() + Math.cos(angle) * 2.6, player.getY(), player.getZ() + Math.sin(angle) * 2.6, player.getYaw(), 0.0f);
-            world.spawnEntity(v);
-            SummonSystem.register(v, player.getUuid(), CAT_SQUAD, fCfg.minionLifespanTicks, false);
+        int cooldown = CooldownSystem.get(world.getServer()).getRemaining(player.getUuid(), awakeningCooldownKey());
+        if (cooldown > 0) {
+            player.sendMessage(Text.literal("Toxic Bomb recharging: " + ((cooldown + 19) / 20) + "s")
+                    .formatted(Formatting.YELLOW), true);
+            return;
         }
-        pools.add(new ToxicPool(player.getUuid(), world, player.getEntityPos(), fCfg.poolRadius + 4, fCfg.poolDamage * 1.5, fCfg.poolDurationTicks));
+        double cost = cfg.falloutToxicBombEnergyCost;
+        if (cost > 0.0 && !com.yppowers.system.EnergySystem.get(world.getServer()).trySpend(player, cost, "Toxic Bomb")) {
+            return;
+        }
+        double radius = Math.max(2.0, cfg.falloutToxicBombRadius);
+        Box area = player.getBoundingBox().expand(radius);
+        int victims = 0;
+        for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, area,
+                e -> e != player && e.isAlive() && CombatUtil.canHarm(player, e))) {
+            if (target.getEntityPos().distanceTo(player.getEntityPos()) > radius) continue;
+            target.damage(world, world.getDamageSources().indirectMagic(player, player),
+                    (float) cfg.falloutToxicBombDamage);
+            target.addStatusEffect(new StatusEffectInstance(StatusEffects.POISON,
+                    Math.max(20, cfg.falloutToxicBombPoisonTicks), Math.max(0, cfg.falloutToxicBombPoisonAmplifier), false, true, true));
+            target.addStatusEffect(new StatusEffectInstance(StatusEffects.WITHER, 60, 1, false, true, true));
+            victims++;
+        }
         if (!TestModeSystem.isEnabled(player.getUuid())) {
-            CooldownSystem.get(world.getServer()).setPersistent(player.getUuid(), awakeningCooldownKey(), cfg.falloutCooldownSeconds * 20);
+            CooldownSystem.get(world.getServer()).setPersistent(player.getUuid(), awakeningCooldownKey(), cfg.falloutToxicBombCooldownSeconds * 20);
         }
-        VfxSystem.shockwave(world, RAD_GREEN, ParticleTypes.SNEEZE, player.getEntityPos().add(0, 0.4, 0), fCfg.poolRadius + 4, 40);
+        VfxSystem.shockwave(world, RAD_GREEN, ParticleTypes.SNEEZE, player.getEntityPos().add(0, 0.4, 0), radius, 40);
         VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.ENTITY_WARDEN_ROAR, SoundCategory.PLAYERS, 1.3f, 0.8f);
-        player.sendMessage(Text.literal("NUCLEAR LEGION AWAKENED!").formatted(Formatting.GREEN, Formatting.BOLD), true);
+        player.sendMessage(Text.literal("TOXIC BOMB RELEASED — " + victims + " target(s) caught!")
+                .formatted(Formatting.GREEN, Formatting.BOLD), true);
     }
 
     @Override
