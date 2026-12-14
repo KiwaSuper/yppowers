@@ -32,11 +32,11 @@ public final class PowerGuideData {
                 List.of(AbilityEntry.key(AbilitySlot.PRIMARY, "Barrier Dome", "Repels enemies/projectiles, heals allies, and releases stored damage on end.")));
 
         put(PowerId.GOAT, "High-speed mobility, burst Overdrive & Ram Awakening",
-                List.of("+3 hearts, Jump Boost, boosted jumps with fall protection.", "Smooth ramping sprint speed up to 2.6x with yellow wake; -10% melee dmg."),
+                List.of("+3 hearts, 3-block Step Height, Jump Boost, gap-sprint leap, fall protection.", "Ramping sprint speed up to 5.0x with yellow wake; -10% melee dmg."),
                 List.of(
                         AbilityEntry.key(AbilitySlot.PRIMARY, "Overdrive", "Speed/jump/damage boost; defers mitigated damage into capped Debt."),
                         AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Toggle Passives", "Free persistent toggle for all GOAT passive traits."),
-                        AbilityEntry.key(AbilitySlot.AWAKENING, "High-Speed Ram", "Awakening (confirm F6): unstoppable ramming rush (unlocks Yummy Kebab!).")));
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "High-Speed Ram", "Passive Awakening: hold max speed (or Overdrive) to ram enemies & smash blocks.")));
 
         put(PowerId.TIME_WARPER, "Battlefield control, rewinds, clones & Time Domain",
                 List.of("Collect Time Shards from mob kills; Golden Shards drop from bosses.", "Clones pause lifespan offline and never drop equipment."),
@@ -64,24 +64,24 @@ public final class PowerGuideData {
                         AbilityEntry.key(AbilitySlot.AWAKENING, "Omni-Punch", "Awakening (confirm F6): carves a massive corridor ahead with heavy damage.")));
 
         put(PowerId.POSEIDON, "Water dominance, Tsunami & Ocean Sink",
-                List.of("In water: Water Breathing, Dolphin's Grace, Regen III, +15% dmg, no hunger drain.", "On land: -10% speed and Weakness. Soulbound Unbreakable Trident."),
+                List.of("In water: Water Breathing, Dolphin's Grace, Regen, Haste/Res/Str, +20% dmg, no hunger.", "On land: -10% speed and Weakness. Soulbound Unbreakable Trident."),
                 List.of(
                         AbilityEntry.key(AbilitySlot.PRIMARY, "Trident Mode", "Switches Trident between Riptide III and Loyalty III + Channeling."),
                         AbilityEntry.key(AbilitySlot.SECONDARY, "Tsunami", "Unleashes an expanding water wave damaging & stunning enemies."),
-                        AbilityEntry.key(AbilitySlot.AWAKENING, "Ocean Sink", "Awakening (confirmed via UI): floods nearby non-protected terrain.")));
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "Ocean Sink", "Awakening (confirm UI): strips loaded Overworld terrain toward sea level.")));
 
-        put(PowerId.SHADOW_ARCHER, "Special arrows, Arrow Swap & mob morphing",
-                List.of("Carry 8 arrows + catalyst to unlock special arrows; kill any mob to unlock its morph."),
+        put(PowerId.SHADOW_ARCHER, "Duskfall bow, special arrows, mob morphing & Dominion",
+                List.of("Soulbound Unbreakable Duskfall bow; unlock special arrows & mob morphs.", "Passive Awakening (Mob Dominion): recruits up to 16 nearby non-boss mobs."),
                 List.of(
                         AbilityEntry.key(AbilitySlot.PRIMARY, "Cycle Arrow / Morph Skill 1", "Human: cycles special arrow types. Morphed: Morph active ability."),
                         AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Spec. Arrows / Unmorph", "Human: toggles special arrows ON/OFF. Morphed: instant return to Human."),
                         AbilityEntry.key(AbilitySlot.SECONDARY, "Arrow Swap / Morph Skill 2", "Human: swaps with latest arrow. Morphed: Morph secondary buff."),
                         AbilityEntry.key(AbilitySlot.SECONDARY_ALT, "Bow Mode / Arrow Swap", "Human: cycles Bow Modes (Power/Punch/Flame). Morphed: Arrow Swap."),
                         AbilityEntry.key(AbilitySlot.ULTIMATE, "Morph Menu", "Opens the searchable, category-filtered mob morph catalog."),
-                        AbilityEntry.key(AbilitySlot.AWAKENING, "Shadow Barrage", "Awakening: unleashes a wide high-speed arrow volley.")));
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "Mob Riding", "Active Awakening: look at a valid non-boss mob and press Shift+V to ride it.")));
 
         put(PowerId.BOOTS_SKY, "Survival flight & orbital thunder strikes",
-                List.of("Soulbound Unbreakable Netherite Boots; Awakened doubles flight recharge rate.", "Automatic Slow Falling if flight stops in mid-air."),
+                List.of("Soulbound Unbreakable Netherite Boots; Elytra wall-impact immunity while worn.", "Awakened doubles flight recharge rate; Slow Falling if flight stops mid-air."),
                 List.of(
                         AbilityEntry.key(AbilitySlot.PRIMARY, "Flight Toggle", "Toggle survival flight while wearing Boots of the Sky (or 2x Jump)."),
                         AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Feather Fall Toggle", "Free persistent toggle for Feather Falling IV."),
@@ -119,23 +119,22 @@ public final class PowerGuideData {
                         AbilityEntry.trigger("Melee (Mace)", "Lightning Strike", "Melee hits call down attributed cosmetic lightning."),
                         AbilityEntry.key(AbilitySlot.AWAKENING, "Stormbreaker Call", "Awakening: rains lightning strikes down on nearby enemies.")));
 
-        put(PowerId.FALLOUT_WARRIOR, "Radioactive support aura, squad & Nuclear Legion",
-                List.of("All summons and zones respect alliances automatically."),
+        put(PowerId.FALLOUT_WARRIOR, "Radioactive support aura, empowered squad & Toxic Bomb",
+                List.of("All summons and zones respect alliances automatically.", "Passive Awakening: empowers summoned Rad Squad HP and damage."),
                 List.of(
                         AbilityEntry.key(AbilitySlot.PRIMARY, "Rad Squad", "Deploys Healer, Defender, and Vindicator Assassin minions."),
                         AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Rad Aura", "Free toggle: heals nearby allies and poisons enemies."),
                         AbilityEntry.key(AbilitySlot.SECONDARY, "Toxic Pool", "Creates a poison/slow zone."),
-                        AbilityEntry.key(AbilitySlot.AWAKENING, "Nuclear Legion", "Awakening: deploys empowered Legionnaires + mega Toxic Pool.")));
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "Toxic Bomb", "Active Awakening: detonates a toxic blast dealing damage, Poison & Wither II.")));
 
-        put(PowerId.SPIDEY, "Grappling traversal, rage, dive chains & Web Storm",
-                List.of("Soulbound Web Slingers item triggers Web Sling on right-click."),
+        put(PowerId.SPIDEY, "Grappling traversal, rage, dive chains & wall-climb",
+                List.of("Soulbound Web Slingers item triggers Web Sling on right-click.", "Passive Awakening: Regeneration II and sprint wall-climbing (no fall damage)."),
                 List.of(
                         AbilityEntry.key(AbilitySlot.PRIMARY, "Web Sling", "Free grapple pull toward aimed blocks; resets fall distance."),
                         AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Auto-MLG Toggle", "Free persistent toggle for automatic falling cobweb saves."),
                         AbilityEntry.key(AbilitySlot.SECONDARY, "Web Grenade", "Deploys a slowing/poisoning web cloud at look target."),
                         AbilityEntry.key(AbilitySlot.SECONDARY_ALT, "Spider Dive", "Aerial lunge rebounding up to a 3-hit combo (H or Shift+H to chain)."),
-                        AbilityEntry.key(AbilitySlot.ULTIMATE, "Rage Mode", "Boosts speed, web pull, & melee (+22%); causes Heart Palpitations after."),
-                        AbilityEntry.key(AbilitySlot.AWAKENING, "Web Storm", "Awakening: ensnares all nearby enemies in temporary cobwebs.")));
+                        AbilityEntry.key(AbilitySlot.ULTIMATE, "Rage Mode", "Boosts speed, web pull, & melee (+30%); causes Heart Palpitations after.")));
 
         put(PowerId.SPIRIT_CHANNELER, "Unlockable spirit summons & shadow ultimate",
                 List.of("Kill Wolf+Bone, Guardian+Prismarine Shard, or Wither Skeleton+Phantom Membrane to unlock.", "Awakened: max active spirits increased from 3 to 4."),

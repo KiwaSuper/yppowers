@@ -287,7 +287,7 @@ public final class YPPowersGuideScreen extends Screen {
         cy += 8;
 
         String awakeStatus = !snap.awakeningUnlocked()
-                ? "LOCKED (Complete your Ritual to unlock)"
+                ? "LOCKED (Complete Ritual or press Awakening with Grimoire)"
                 : (!snap.hasActiveAwakening()
                 ? "UNLOCKED (PASSIVE)"
                 : (snap.awakeningCooldownTicks() > 0

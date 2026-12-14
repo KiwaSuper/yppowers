@@ -9,11 +9,13 @@ import com.yppowers.core.PlayerDataStore;
 import com.yppowers.core.Power;
 import com.yppowers.core.PowerId;
 import com.yppowers.mixin.EntityVelocityAccessor;
+import com.yppowers.power.timewarper.TimeDomainManager;
 import com.yppowers.system.CombatUtil;
 import com.yppowers.system.CooldownSystem;
 import com.yppowers.system.GraceSystem;
-import com.yppowers.system.TestModeSystem;
+import com.yppowers.system.TempBlockSystem;
 import com.yppowers.system.VfxSystem;
+import net.minecraft.block.BlockState;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.attribute.EntityAttributeInstance;
@@ -65,7 +67,9 @@ public final class GoatPower extends Power {
     private static final DustParticleEffect YELLOW_WAKE = new DustParticleEffect(0xFFE64D, 1.0f);
 
     private final Map<UUID, Integer> overdriveTicks = new HashMap<>();
-    private final Map<UUID, Integer> ramTicks = new HashMap<>();
+    private final Map<UUID, Integer> maxSpeedHoldTicks = new HashMap<>();
+    private final Set<UUID> activeRamming = new HashSet<>();
+    private final Map<UUID, Integer> gapLeapCooldown = new HashMap<>();
     private final Map<UUID, Deque<Integer>> kebabHits = new HashMap<>();
     private final Map<UUID, Integer> sprintTicks = new HashMap<>();
     private final Map<UUID, Integer> sprintResetDelay = new HashMap<>();
@@ -88,13 +92,93 @@ public final class GoatPower extends Power {
 
     @Override
     public void onAwakeningTick(ServerPlayerEntity player) {
-        // GOAT Awakening is passive: after holding max speed, charge through eligible blocks.
-        // The ram state is managed entirely by ramTicks in onPlayerTick; nothing extra needed here.
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server == null || !(player.getEntityWorld() instanceof ServerWorld world)) return;
+        UUID uuid = player.getUuid();
+        if (GraceSystem.isActive(server) || !player.isAlive() || player.isSpectator()) {
+            maxSpeedHoldTicks.remove(uuid);
+            activeRamming.remove(uuid);
+            return;
+        }
+
+        PowerConfigs.Goat cfg = YPConfig.get().powers.goat;
+        boolean inOverdrive = overdriveTicks.getOrDefault(uuid, 0) > 0;
+        double horizSpeedSq = Math.max(
+                player.getMovement().horizontalLengthSquared(),
+                player.getVelocity().horizontalLengthSquared());
+        boolean atMaxSpeed = arePassivesEnabled(player)
+                && horizSpeedSq > 0.04
+                && (inOverdrive || (cfg.sprintEnabled && sprintTicks.getOrDefault(uuid, 0) >= cfg.sprintAccelerationTicks));
+
+        if (atMaxSpeed) {
+            maxSpeedHoldTicks.put(uuid, Math.min(40, maxSpeedHoldTicks.getOrDefault(uuid, 0) + 1));
+        } else {
+            activeRamming.remove(uuid);
+            int held = maxSpeedHoldTicks.getOrDefault(uuid, 0);
+            if (held <= 2) maxSpeedHoldTicks.remove(uuid);
+            else maxSpeedHoldTicks.put(uuid, held - 2);
+            return;
+        }
+
+        if (!inOverdrive && maxSpeedHoldTicks.getOrDefault(uuid, 0) < 20) {
+            activeRamming.remove(uuid);
+            return;
+        }
+
+        activeRamming.add(uuid);
+
+        // Entity Ramming
+        Box hitBox = player.getBoundingBox().expand(1.2, 0.4, 1.2);
+        float ramDmg = (float) YPConfig.get().awakenings.goatRamDamage;
+        for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, hitBox, e -> CombatUtil.canHarm(player, e))) {
+            if (target.hurtTime > 0) continue;
+            target.damage(world, world.getDamageSources().playerAttack(player), ramDmg);
+            Vec3d push = CombatUtil.safeLook(player).multiply(1.8);
+            target.setVelocity(push.x, 0.65, push.z);
+            ((EntityVelocityAccessor) target).invokeYppowersScheduleVelocityUpdate();
+            VfxSystem.burst(world, ParticleTypes.CRIT, target.getEntityPos().add(0, 1.0, 0), 10, 0.4, 0.1);
+            VfxSystem.burst(world, ParticleTypes.FLAME, target.getEntityPos().add(0, 0.8, 0), 6, 0.3, 0.05);
+            VfxSystem.playSound(world, target.getEntityPos(), SoundEvents.ENTITY_GOAT_RAM_IMPACT, SoundCategory.PLAYERS, 1.0f, 1.0f);
+            recordYummyKebabHit(player, server.getTicks());
+        }
+
+        // Safe Block Smashing (up to 4 eligible non-protected blocks per tick ahead at feet & feet.up())
+        Vec3d move = player.getMovement();
+        Vec3d dir = new Vec3d(move.x, 0.0, move.z);
+        if (dir.lengthSquared() < 1.0e-4) {
+            Vec3d look = CombatUtil.safeLook(player);
+            dir = new Vec3d(look.x, 0.0, look.z);
+        }
+        if (dir.lengthSquared() >= 1.0e-4) {
+            dir = dir.normalize();
+            Vec3d perp = new Vec3d(-dir.z, 0.0, dir.x);
+            BlockPos centerAhead = BlockPos.ofFloored(player.getX() + dir.x * 1.15, player.getY(), player.getZ() + dir.z * 1.15);
+            BlockPos leftAhead = BlockPos.ofFloored(player.getX() + dir.x * 1.15 + perp.x * 0.6, player.getY(), player.getZ() + dir.z * 1.15 + perp.z * 0.6);
+            BlockPos rightAhead = BlockPos.ofFloored(player.getX() + dir.x * 1.15 - perp.x * 0.6, player.getY(), player.getZ() + dir.z * 1.15 - perp.z * 0.6);
+            int smashed = 0;
+            BlockPos[] bases = {centerAhead, leftAhead, rightAhead};
+            for (BlockPos base : bases) {
+                for (int dy = 0; dy <= 1 && smashed < 4; dy++) {
+                    BlockPos pos = base.up(dy);
+                    if (!world.getWorldBorder().contains(pos)) continue;
+                    if (!TimeDomainManager.mayModifyBlock(world, pos)) continue;
+                    BlockState state = world.getBlockState(pos);
+                    if (state.isAir() || !state.getFluidState().isEmpty()) continue;
+                    if (TempBlockSystem.isProtectedBlock(world, pos, state)) continue;
+                    float hardness = state.getHardness(world, pos);
+                    if (hardness < 0.0f || hardness > 5.0f) continue;
+                    if (world.breakBlock(pos, true, player)) {
+                        smashed++;
+                    }
+                }
+                if (smashed >= 4) break;
+            }
+        }
     }
 
     @Override
     public void onAwakeningActivate(ServerPlayerEntity player) {
-        player.sendMessage(Text.literal("GOAT Awakening is passive: after holding max speed, charge through eligible blocks.")
+        player.sendMessage(Text.literal("GOAT Awakening (High-Speed Ram) is passive: hold max sprint speed (or Overdrive) to ram enemies & smash blocks.")
                 .formatted(Formatting.GOLD), true);
     }
 
@@ -114,6 +198,7 @@ public final class GoatPower extends Power {
 
     @Override
     public String hudStatusChip(ServerPlayerEntity player) {
+        if (activeRamming.contains(player.getUuid())) return "HIGH-SPEED RAM";
         int od = overdriveTicks.getOrDefault(player.getUuid(), 0);
         if (od > 0) return "OVERDRIVE " + CooldownSystem.formatSeconds(od);
         double debt = getDamageDebt(player);
@@ -203,7 +288,9 @@ public final class GoatPower extends Power {
     @Override
     public void onRemove(ServerPlayerEntity player) {
         overdriveTicks.remove(player.getUuid());
-        ramTicks.remove(player.getUuid());
+        maxSpeedHoldTicks.remove(player.getUuid());
+        activeRamming.remove(player.getUuid());
+        gapLeapCooldown.remove(player.getUuid());
         kebabHits.remove(player.getUuid());
         sprintTicks.remove(player.getUuid());
         sprintResetDelay.remove(player.getUuid());
@@ -216,7 +303,9 @@ public final class GoatPower extends Power {
     @Override
     public void onDeath(ServerPlayerEntity player) {
         endOverdrive(player, false);
-        ramTicks.remove(player.getUuid());
+        maxSpeedHoldTicks.remove(player.getUuid());
+        activeRamming.remove(player.getUuid());
+        gapLeapCooldown.remove(player.getUuid());
         setDamageDebt(player, 0.0);
         trackedJumpAirborne.remove(player.getUuid());
     }
@@ -224,7 +313,9 @@ public final class GoatPower extends Power {
     @Override
     public void onDisconnect(ServerPlayerEntity player) {
         endOverdrive(player, false);
-        ramTicks.remove(player.getUuid());
+        maxSpeedHoldTicks.remove(player.getUuid());
+        activeRamming.remove(player.getUuid());
+        gapLeapCooldown.remove(player.getUuid());
         kebabHits.remove(player.getUuid());
         sprintTicks.remove(player.getUuid());
         sprintResetDelay.remove(player.getUuid());
@@ -256,7 +347,9 @@ public final class GoatPower extends Power {
     @Override
     public void onServerStopped(MinecraftServer server) {
         overdriveTicks.clear();
-        ramTicks.clear();
+        maxSpeedHoldTicks.clear();
+        activeRamming.clear();
+        gapLeapCooldown.clear();
         kebabHits.clear();
         sprintTicks.clear();
         sprintResetDelay.clear();
@@ -340,6 +433,11 @@ public final class GoatPower extends Power {
         if (player.isOnGround() && player.getVelocity().y <= 0.0) {
             trackedJumpAirborne.remove(uuid);
         }
+        Integer leapCd = gapLeapCooldown.get(uuid);
+        if (leapCd != null) {
+            if (leapCd <= 1) gapLeapCooldown.remove(uuid);
+            else gapLeapCooldown.put(uuid, leapCd - 1);
+        }
 
         int od = overdriveTicks.getOrDefault(uuid, 0);
         if (GraceSystem.isActive(server)) {
@@ -347,7 +445,9 @@ public final class GoatPower extends Power {
                 endOverdrive(player, false);
                 player.sendMessage(Text.literal("GOAT Overdrive ended because Grace began.").formatted(Formatting.YELLOW), true);
             }
-            ramTicks.remove(uuid);
+            maxSpeedHoldTicks.remove(uuid);
+            activeRamming.remove(uuid);
+            gapLeapCooldown.remove(uuid);
             removeModifier(player, EntityAttributes.MOVEMENT_SPEED, MOD_SPRINT);
             sprintTicks.remove(uuid);
             sprintResetDelay.remove(uuid);
@@ -379,32 +479,6 @@ public final class GoatPower extends Power {
                 double release = Math.min(debt, Math.max(0.1, cfg.overdriveDebtReleasePerHit));
                 setDamageDebt(player, Math.max(0.0, debt - release));
                 player.damage(world, world.getDamageSources().magic(), (float) release);
-            }
-        }
-
-        // High-Speed Ram Awakening tick
-        Integer rt = ramTicks.get(uuid);
-        if (rt != null) {
-            if (GraceSystem.isActive(server) || !player.isAlive() || rt <= 1) {
-                ramTicks.remove(uuid);
-            } else {
-                ramTicks.put(uuid, rt - 1);
-                double horizSpeedSq = Math.max(
-                        player.getMovement().horizontalLengthSquared(),
-                        player.getVelocity().horizontalLengthSquared());
-                if (player.getEntityWorld() instanceof ServerWorld world && horizSpeedSq > 0.04) {
-                    Box hitBox = player.getBoundingBox().expand(1.2, 0.4, 1.2);
-                    float ramDmg = (float) YPConfig.get().awakenings.goatRamDamage;
-                    for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, hitBox, e -> CombatUtil.canHarm(player, e))) {
-                        if (target.hurtTime > 0) continue;
-                        target.damage(world, world.getDamageSources().playerAttack(player), ramDmg);
-                        Vec3d push = CombatUtil.safeLook(player).multiply(1.8);
-                        target.setVelocity(push.x, 0.65, push.z);
-                        ((EntityVelocityAccessor) target).invokeYppowersScheduleVelocityUpdate();
-                        VfxSystem.burst(world, ParticleTypes.CRIT, target.getEntityPos().add(0, 1.0, 0), 10, 0.4, 0.1);
-                        recordYummyKebabHit(player, server.getTicks());
-                    }
-                }
             }
         }
 
@@ -472,6 +546,7 @@ public final class GoatPower extends Power {
 
     private void tryGapSprintLeap(ServerPlayerEntity player) {
         if (!player.isSprinting() || !player.isOnGround() || player.isTouchingWater()) return;
+        if (gapLeapCooldown.getOrDefault(player.getUuid(), 0) > 0) return;
         if (!(player.getEntityWorld() instanceof ServerWorld world)) return;
         Vec3d look = CombatUtil.safeLook(player);
         Vec3d horiz = new Vec3d(look.x, 0.0, look.z);
@@ -489,6 +564,7 @@ public final class GoatPower extends Power {
             Vec3d vel = player.getVelocity();
             player.setVelocity(vel.x + horiz.x * 0.25, Math.max(vel.y, 0.42), vel.z + horiz.z * 0.25);
             ((com.yppowers.mixin.EntityVelocityAccessor) player).invokeYppowersScheduleVelocityUpdate();
+            gapLeapCooldown.put(player.getUuid(), 6);
         }
     }
 

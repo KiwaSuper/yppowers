@@ -19,7 +19,7 @@ public final class AwakeningConfig {
 
     // Poseidon — Ocean Sink
     public int poseidonSinkCooldownSeconds = 240;
-    public int poseidonSinkRadius = 16;
+    public int poseidonSinkRadius = 64;
     public int poseidonSinkDepth = 8;
 
     // GOAT — High-Speed Ram
@@ -80,7 +80,7 @@ public final class AwakeningConfig {
         witherSkullCooldownTicks = ConfigMath.clamp(witherSkullCooldownTicks, 2, 100, 14);
         witherSkullDamage = ConfigMath.clamp(witherSkullDamage, 1.0, 100.0, 9.0);
         poseidonSinkCooldownSeconds = ConfigMath.clamp(poseidonSinkCooldownSeconds, 10, 3600, 240);
-        poseidonSinkRadius = ConfigMath.clamp(poseidonSinkRadius, 4, 32, 16);
+        poseidonSinkRadius = ConfigMath.clamp(poseidonSinkRadius, 8, 128, 64);
         poseidonSinkDepth = ConfigMath.clamp(poseidonSinkDepth, 3, 24, 8);
         goatRamCooldownSeconds = ConfigMath.clamp(goatRamCooldownSeconds, 10, 3600, 150);
         goatRamDurationSeconds = ConfigMath.clamp(goatRamDurationSeconds, 3, 60, 10);

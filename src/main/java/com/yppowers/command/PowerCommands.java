@@ -86,6 +86,26 @@ final class PowerCommands {
                                     .formatted(Formatting.YELLOW), true);
                             return 1;
                         }))
+                .then(CommandManager.literal("status")
+                        .executes(ctx -> {
+                            boolean enabled = PlayerDataStore.get(ctx.getSource().getServer()).isSelfHelpEnabled();
+                            ctx.getSource().sendFeedback(() -> Text.literal("Self-help power assignment is currently "
+                                            + (enabled ? "ENABLED" : "DISABLED") + ".")
+                                    .formatted(enabled ? Formatting.GREEN : Formatting.YELLOW), false);
+                            return 1;
+                        }))
+                .then(CommandManager.literal("reset")
+                        .requires(YPCommands::isOp)
+                        .then(CommandManager.argument("player", EntityArgumentType.player())
+                                .executes(ctx -> {
+                                    ServerPlayerEntity target = EntityArgumentType.getPlayer(ctx, "player");
+                                    boolean cleared = PlayerDataStore.get(ctx.getSource().getServer()).resetSelfHelpUsed(target.getUuid());
+                                    ctx.getSource().sendFeedback(() -> Text.literal(cleared
+                                                    ? "Reset self-help usage for " + target.getName().getString() + "."
+                                                    : target.getName().getString() + " had not used self-help yet.")
+                                            .formatted(cleared ? Formatting.GREEN : Formatting.YELLOW), true);
+                                    return 1;
+                                })))
                 .then(CommandManager.argument("power", StringArgumentType.word())
                         .suggests((ctx, builder) -> {
                             for (PowerId id : PowerId.values()) builder.suggest(id.id());
@@ -93,6 +113,10 @@ final class PowerCommands {
                         })
                         .executes(ctx -> {
                             ServerPlayerEntity self = ctx.getSource().getPlayerOrThrow();
+                            if (GrimoireSystem.isSkillsetActive(self)) {
+                                ctx.getSource().sendError(Text.literal("Exit Grimoire Mode (Shift+V) before using self-help power assignment.").formatted(Formatting.RED));
+                                return 0;
+                            }
                             PlayerDataStore store = PlayerDataStore.get(ctx.getSource().getServer());
                             if (!store.isSelfHelpEnabled()) {
                                 ctx.getSource().sendError(Text.literal("Self-help power assignment is currently disabled.").formatted(Formatting.RED));
@@ -110,6 +134,7 @@ final class PowerCommands {
                             }
                             store.assignPower(self, id);
                             store.markSelfHelpUsed(self.getUuid());
+                            YPNetworking.syncHud(self);
                             ctx.getSource().sendFeedback(() -> Text.literal("Assigned " + id.displayName()
                                     + " to yourself (one-time self-help used).").formatted(Formatting.GREEN), false);
                             return 1;

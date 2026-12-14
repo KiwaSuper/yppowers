@@ -53,7 +53,7 @@ public final class PoseidonConfirmScreen extends Screen {
         context.fill(cx - 140, cy - 48, cx + 140, cy - 46, 0xFF33B5FF);
         super.render(context, mouseX, mouseY, delta);
         context.drawCenteredTextWithShadow(this.textRenderer, "Unleash Ocean Sink?", cx, cy - 34, 0xFF33B5FF);
-        context.drawCenteredTextWithShadow(this.textRenderer, "This floods nearby terrain with ocean water.", cx, cy - 16, 0xFFDCE8F5);
+        context.drawCenteredTextWithShadow(this.textRenderer, "This strips loaded Overworld terrain above sea level.", cx, cy - 16, 0xFFDCE8F5);
         context.drawCenteredTextWithShadow(this.textRenderer, "(Protected blocks & containers stay safe.)", cx, cy - 2, 0xFF88A4C0);
     }
 

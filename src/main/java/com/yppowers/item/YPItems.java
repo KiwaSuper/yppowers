@@ -3,6 +3,7 @@ package com.yppowers.item;
 import com.yppowers.YPPowersMod;
 import com.yppowers.artifact.GauntletOfDarknessItem;
 import com.yppowers.artifact.GrimoireOfLightItem;
+import net.minecraft.item.BowItem;
 import net.minecraft.item.Item;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.Registry;
@@ -48,7 +49,7 @@ public final class YPItems {
     public static final Item DUSKFALL_BOW = Registry.register(
             Registries.ITEM,
             DUSKFALL_BOW_ID,
-            new Item(new Item.Settings()
+            new BowItem(new Item.Settings()
                     .registryKey(RegistryKey.of(RegistryKeys.ITEM, DUSKFALL_BOW_ID))
                     .maxCount(1)
                     .fireproof()

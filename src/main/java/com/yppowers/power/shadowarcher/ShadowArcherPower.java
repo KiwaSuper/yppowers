@@ -9,9 +9,13 @@ import com.yppowers.core.PowerId;
 import com.yppowers.item.YPItems;
 import com.yppowers.mixin.EntityVelocityAccessor;
 import com.yppowers.network.YPNetworking;
+import com.yppowers.progression.AwakeningSystem;
+import com.yppowers.system.AllianceSystem;
 import com.yppowers.system.CombatUtil;
 import com.yppowers.system.CooldownSystem;
 import com.yppowers.system.FlightSystem;
+import com.yppowers.system.GraceSystem;
+import com.yppowers.system.SummonSystem;
 import com.yppowers.system.TestModeSystem;
 import com.yppowers.system.VfxSystem;
 import com.yppowers.system.SoulboundItemSystem;
@@ -24,6 +28,7 @@ import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.boss.WitherEntity;
 import net.minecraft.entity.boss.dragon.EnderDragonEntity;
+import net.minecraft.entity.mob.ElderGuardianEntity;
 import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.entity.mob.WardenEntity;
 import net.minecraft.entity.SpawnReason;
@@ -51,6 +56,7 @@ import net.minecraft.util.ActionResult;
 import net.minecraft.util.Formatting;
 import net.minecraft.util.Hand;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.Unit;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
@@ -85,6 +91,9 @@ public final class ShadowArcherPower extends Power {
         }
     }
 
+    private static final int DOMINION_CAP = 16;
+    private static final double DOMINION_LEASH_SQ = 48.0 * 48.0;
+    private static final int RIDE_COOLDOWN_TICKS = 40;
     private static final Map<UUID, ActiveMorph> ACTIVE_MORPHS = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<UUID, Set<UUID>> DOMINION_MOBS = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -114,15 +123,49 @@ public final class ShadowArcherPower extends Power {
     }
 
     @Override
+    public boolean shouldMobIgnore(ServerPlayerEntity player, MobEntity mob) {
+        if (player == null || mob == null || player.getEntityWorld().getServer() == null) return false;
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (GraceSystem.isActive(server)) return false;
+        UUID mobId = mob.getUuid();
+        Set<UUID> own = DOMINION_MOBS.get(player.getUuid());
+        if (own != null && own.contains(mobId)) return true;
+        AllianceSystem alliances = AllianceSystem.get(server);
+        for (Map.Entry<UUID, Set<UUID>> entry : DOMINION_MOBS.entrySet()) {
+            if (entry.getValue().contains(mobId) && alliances.areAllied(entry.getKey(), player.getUuid())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isBossMob(MobEntity mob) {
+        return mob instanceof EnderDragonEntity
+                || mob instanceof WitherEntity
+                || mob instanceof WardenEntity
+                || mob instanceof ElderGuardianEntity;
+    }
+
+    @Override
     public void onAwakeningTick(ServerPlayerEntity player) {
         if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+        if (GraceSystem.isActive(world.getServer())) {
+            releaseDominion(player);
+            return;
+        }
         Set<UUID> recruited = DOMINION_MOBS.computeIfAbsent(player.getUuid(), k -> new HashSet<>());
-        // Maintain existing recruited mobs (prevent targeting owner/allies, assist owner)
+        // Maintain existing recruited mobs (prune dimension changes/dead/far mobs, prevent friendly fire, assist owner)
         LivingEntity ownerTarget = player.getAttacking() != null ? player.getAttacking() : player.getAttacker();
         var it = recruited.iterator();
         while (it.hasNext()) {
             Entity ent = world.getEntity(it.next());
-            if (!(ent instanceof MobEntity mob) || !mob.isAlive() || mob.isRemoved()) {
+            if (!(ent instanceof MobEntity mob) || !mob.isAlive() || mob.isRemoved() || mob.getEntityWorld() != world) {
+                it.remove();
+                continue;
+            }
+            double distSq = mob.squaredDistanceTo(player);
+            if (distSq > DOMINION_LEASH_SQ) {
+                mob.setTarget(null);
                 it.remove();
                 continue;
             }
@@ -132,25 +175,24 @@ public final class ShadowArcherPower extends Power {
             if (mob.getTarget() == null && ownerTarget != null && ownerTarget.isAlive() && CombatUtil.canHarm(player, ownerTarget)) {
                 mob.setTarget(ownerTarget);
             }
-            double distSq = mob.squaredDistanceTo(player);
-            if (distSq > 100.0 && distSq < 1024.0 && mob.getTarget() == null) {
+            if (distSq > 100.0 && mob.getTarget() == null) {
                 mob.getNavigation().startMovingTo(player, 1.15);
             }
         }
-        // Recruit up to 16 nearby non-boss mobs every 20 ticks within 32 blocks
-        if (world.getServer().getTicks() % 20 != 0) return;
+        // Recruit up to 16 total nearby non-boss mobs every 20 ticks within 32 blocks
+        if (world.getServer().getTicks() % 20 != 0 || recruited.size() >= DOMINION_CAP) return;
         Box area = player.getBoundingBox().expand(32.0);
-        int added = 0;
         for (MobEntity mob : world.getEntitiesByClass(MobEntity.class, area, Entity::isAlive)) {
-            if (added >= 16) break;
-            if (mob instanceof EnderDragonEntity || mob instanceof WitherEntity || mob instanceof WardenEntity) continue;
+            if (recruited.size() >= DOMINION_CAP) break;
+            if (isBossMob(mob)) continue;
             if (recruited.contains(mob.getUuid())) continue;
+            if (mob.getCommandTags().contains(DISGUISE_TAG)) continue;
             if (ACTIVE_MORPHS.values().stream().anyMatch(m -> m.disguise == mob)) continue;
+            if (SummonSystem.getOwnerUuid(mob) != null) continue;
             if (mob.getTarget() != null && !CombatUtil.canHarm(player, mob.getTarget())) {
                 mob.setTarget(null);
             }
             recruited.add(mob.getUuid());
-            added++;
         }
     }
 
@@ -170,21 +212,33 @@ public final class ShadowArcherPower extends Power {
     }
 
     private void mountLookedAtMob(ServerPlayerEntity player) {
-        if (!(player.getEntityWorld() instanceof ServerWorld world)) return;
+        if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+        if (isMorphed(player.getUuid())) {
+            player.sendMessage(Text.literal("Return to human form before riding a mob.").formatted(Formatting.YELLOW), true);
+            return;
+        }
         double range = 16.0;
         Vec3d start = player.getEyePos();
         Vec3d look = player.getRotationVector();
         Vec3d end = start.add(look.x * range, look.y * range, look.z * range);
-        net.minecraft.util.hit.HitResult hit = player.raycast(range, 0.0f, false);
-        double maxDist = hit.getType() == net.minecraft.util.hit.HitResult.Type.MISS
+        HitResult hit = player.raycast(range, 0.0f, false);
+        double maxDist = hit.getType() == HitResult.Type.MISS
                 ? range * range
                 : start.squaredDistanceTo(hit.getPos());
-        net.minecraft.util.math.Box search = player.getBoundingBox().stretch(look.x * range, look.y * range, look.z * range).expand(2.0);
-        net.minecraft.entity.Entity best = null;
+        Box search = player.getBoundingBox().stretch(look.x * range, look.y * range, look.z * range).expand(2.0);
+        MobEntity best = null;
         double bestDistance = maxDist;
-        for (net.minecraft.entity.Entity mob : world.getEntitiesByClass(net.minecraft.entity.Entity.class, search,
-                e -> e.isAlive() && !e.isRemoved() && e != player)) {
-            net.minecraft.util.math.Box mobBox = mob.getBoundingBox().expand(0.5);
+        MinecraftServer server = world.getServer();
+        AllianceSystem alliances = AllianceSystem.get(server);
+        for (MobEntity mob : world.getEntitiesByClass(MobEntity.class, search,
+                e -> e.isAlive() && !e.isRemoved())) {
+            if (isBossMob(mob) || mob.getCommandTags().contains(DISGUISE_TAG) || mob.hasPassengers()) continue;
+            if (ACTIVE_MORPHS.values().stream().anyMatch(m -> m.disguise == mob)) continue;
+            UUID ownerId = SummonSystem.getOwnerUuid(mob);
+            if (ownerId != null && !SummonSystem.isRogue(mob) && !alliances.areAllied(ownerId, player.getUuid())) {
+                continue;
+            }
+            Box mobBox = mob.getBoundingBox().expand(0.5);
             if (mobBox.getAverageSideLength() <= 0.0) continue;
             var boxHit = mobBox.raycast(start, end);
             if (boxHit.isEmpty()) continue;
@@ -193,7 +247,7 @@ public final class ShadowArcherPower extends Power {
             if (distance < bestDistance) { bestDistance = distance; best = mob; }
         }
         if (best == null) {
-            player.sendMessage(Text.literal("Look directly at a mob to ride it.").formatted(Formatting.RED), true);
+            player.sendMessage(Text.literal("Look directly at a valid non-boss mob to ride it.").formatted(Formatting.RED), true);
             return;
         }
         if (player.isSneaking()) player.setSneaking(false);
@@ -201,9 +255,10 @@ public final class ShadowArcherPower extends Power {
             player.sendMessage(Text.literal("That mob cannot carry a rider.").formatted(Formatting.RED), true);
             return;
         }
-        if (player.getEntityWorld() instanceof ServerWorld w) {
-            w.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.ENTITY_PLAYER_BURP, SoundCategory.PLAYERS, 0.8f, 0.8f);
+        if (!TestModeSystem.isEnabled(player.getUuid())) {
+            CooldownSystem.get(server).set(player.getUuid(), awakeningCooldownKey(), RIDE_COOLDOWN_TICKS);
         }
+        world.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.ENTITY_HORSE_SADDLE, SoundCategory.PLAYERS, 0.9f, 1.0f);
         player.sendMessage(Text.literal("Riding " + best.getName().getString() + ". Press sneak to dismount.")
                 .formatted(Formatting.AQUA, Formatting.BOLD), true);
     }
@@ -539,6 +594,9 @@ public final class ShadowArcherPower extends Power {
 
     @Override
     public void onPlayerTick(ServerPlayerEntity player) {
+        if (player.getEntityWorld().getServer() != null && GraceSystem.isActive(player.getEntityWorld().getServer())) {
+            releaseDominion(player);
+        }
         if (player.getEntityWorld().getServer() != null && player.getEntityWorld().getServer().getTicks() % 20 == 0) {
             arrowHandler.checkInventoryUnlocks(player);
         }
@@ -640,6 +698,13 @@ public final class ShadowArcherPower extends Power {
 
     @Override
     public void onDeath(ServerPlayerEntity player) {
+        releaseDominion(player);
+        clearMorph(player, false);
+    }
+
+    @Override
+    public void onGrimoireSuspend(ServerPlayerEntity player) {
+        releaseDominion(player);
         clearMorph(player, false);
     }
 
@@ -674,9 +739,10 @@ public final class ShadowArcherPower extends Power {
     }
 
     private void ensureDuskfall(ServerPlayerEntity player) {
-        SoulboundItemSystem.ensureEquippedOrPresent(player, PowerId.SHADOW_ARCHER, DUSKFALL_TAG, () -> {
+        ItemStack stack = SoulboundItemSystem.ensureEquippedOrPresent(player, PowerId.SHADOW_ARCHER, DUSKFALL_TAG, () -> {
             ItemStack bow = new ItemStack(YPItems.DUSKFALL_BOW);
             bow.set(DataComponentTypes.CUSTOM_NAME, Text.literal("Duskfall").formatted(Formatting.LIGHT_PURPLE, Formatting.BOLD));
+            bow.set(DataComponentTypes.UNBREAKABLE, Unit.INSTANCE);
             var reg = player.getRegistryManager().getOrThrow(RegistryKeys.ENCHANTMENT);
             EnchantmentHelper.apply(bow, builder -> {
                 builder.add(reg.getOrThrow(Enchantments.POWER), 5);
@@ -687,6 +753,9 @@ public final class ShadowArcherPower extends Power {
             });
             return bow;
         });
+        if (!stack.isEmpty()) {
+            stack.set(DataComponentTypes.UNBREAKABLE, Unit.INSTANCE);
+        }
     }
 
     private Set<String> getKilledMobs(ServerPlayerEntity player) {

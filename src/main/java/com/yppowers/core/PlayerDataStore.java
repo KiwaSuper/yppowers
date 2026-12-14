@@ -41,7 +41,7 @@ public final class PlayerDataStore extends PersistentState {
             "yppowers_v2_players", PlayerDataStore::new, CODEC, null
     );
 
-    private PlayerDataStore() {}
+    public PlayerDataStore() {}
 
     public static PlayerDataStore get(MinecraftServer server) {
         return server.getOverworld().getPersistentStateManager().getOrCreate(STATE_TYPE);
@@ -111,6 +111,14 @@ public final class PlayerDataStore extends PersistentState {
         }
     }
 
+    public boolean resetSelfHelpUsed(UUID playerId) {
+        if (playerId != null && selfHelpUsed.remove(playerId)) {
+            markDirty();
+            return true;
+        }
+        return false;
+    }
+
     /**
      * Returns the mutable persistent NBT bag scoped to {@code (playerId, powerId)}.
      * Call {@link #markDirty()} after mutating it.
@@ -129,7 +137,7 @@ public final class PlayerDataStore extends PersistentState {
         }
     }
 
-    private NbtCompound toNbt() {
+    public NbtCompound toNbt() {
         NbtCompound root = new NbtCompound();
 
         NbtCompound assignedNbt = new NbtCompound();
@@ -156,7 +164,7 @@ public final class PlayerDataStore extends PersistentState {
         return root;
     }
 
-    private static PlayerDataStore fromNbt(NbtCompound root) {
+    public static PlayerDataStore fromNbt(NbtCompound root) {
         PlayerDataStore store = new PlayerDataStore();
         store.selfHelpEnabled = root.getBoolean("SelfHelpEnabled", false);
 

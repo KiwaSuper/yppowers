@@ -119,12 +119,13 @@ public final class SpideyPower extends Power {
         // it expires naturally within two seconds rather than deleting a potion effect.
         player.addStatusEffect(new StatusEffectInstance(StatusEffects.REGENERATION, 40, 1, false, false, true));
         if (player.horizontalCollision && player.getMovement().horizontalLengthSquared() > 0.01
-                && player.isSprinting() && !player.isTouchingWater()
+                && player.isSprinting() && !player.isTouchingWater() && !player.isGliding()
                 && player.getEntityWorld() instanceof ServerWorld world) {
             Vec3d vel = player.getVelocity();
             double climb = 0.34;
             player.setVelocity(vel.x, Math.min(climb, Math.max(vel.y, climb)), vel.z);
             ((EntityVelocityAccessor) player).invokeYppowersScheduleVelocityUpdate();
+            player.fallDistance = 0.0f;
             if (player.age % 6 == 0) {
                 world.spawnParticles(ParticleTypes.CRIT, player.getX(), player.getBodyY(0.5), player.getZ(), 3, 0.18, 0.2, 0.18, 0.02);
             }

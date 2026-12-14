@@ -82,8 +82,18 @@ public final class PoseidonPower extends Power {
     // Per-player Ocean Sink tasks (loaded-chunk terrain stripping)
     private static final Map<UUID, SinkTask> SINK_TASKS = new ConcurrentHashMap<>();
     private static final int SINK_COLUMNS_PER_TICK = 512;
-    private static final int SINK_ENTITY_SWEEP_INTERVAL = 20;
-    private static final int SINK_MAX_CHUNKS_SWEEP = 32;
+
+    public record ChunkBounds(int minChunkX, int maxChunkX, int minChunkZ, int maxChunkZ) {}
+
+    public static ChunkBounds computeChunkBounds(int centerX, int centerZ, int radius) {
+        int r = Math.max(0, radius);
+        return new ChunkBounds(
+                (centerX - r) >> 4,
+                (centerX + r) >> 4,
+                (centerZ - r) >> 4,
+                (centerZ + r) >> 4
+        );
+    }
 
     private static final class ActiveTsunami {
         final UUID ownerId;
@@ -121,8 +131,6 @@ public final class PoseidonPower extends Power {
         long removedBlocks;
         BlockPos lastWorkPos;
         boolean terrainComplete;
-        int itemChunkCursor;
-        boolean itemSweepComplete;
 
         SinkTask(ServerWorld world, int centerX, int centerZ, int radius, int seaLevel, int startY, List<ChunkPos> chunks) {
             this.world = world;
@@ -189,15 +197,10 @@ public final class PoseidonPower extends Power {
         }
 
         var cfg = YPConfig.get().awakenings;
-        int radius = Math.max(64, cfg.poseidonSinkRadius);
+        int radius = cfg.poseidonSinkRadius;
         int centerX = player.getBlockPos().getX();
         int centerZ = player.getBlockPos().getZ();
-        int height = world.getTopY(Heightmap.Type.MOTION_BLOCKING, centerX, centerZ);
         int seaLevel = world.getSeaLevel();
-        if (height <= seaLevel) {
-            player.sendMessage(Text.literal("This world's height range does not extend above sea level.").formatted(Formatting.RED), true);
-            return;
-        }
 
         List<ChunkPos> loadedChunks = snapshotLoadedChunks(world, centerX, centerZ, radius);
         if (loadedChunks.isEmpty()) {
@@ -205,11 +208,34 @@ public final class PoseidonPower extends Power {
             return;
         }
 
+        int maxSurfaceY = seaLevel;
+        long radiusSq = (long) radius * radius;
+        for (ChunkPos cp : loadedChunks) {
+            int baseX = cp.x << 4;
+            int baseZ = cp.z << 4;
+            for (int lx = 0; lx < 16; lx++) {
+                int bx = baseX + lx;
+                long dx = bx - centerX;
+                for (int lz = 0; lz < 16; lz++) {
+                    int bz = baseZ + lz;
+                    long dz = bz - centerZ;
+                    if (dx * dx + dz * dz > radiusSq) continue;
+                    int topY = world.getTopY(Heightmap.Type.MOTION_BLOCKING, bx, bz);
+                    if (topY > maxSurfaceY) maxSurfaceY = topY;
+                }
+            }
+        }
+        int startY = Math.min(maxSurfaceY, world.getTopYInclusive());
+        if (startY <= seaLevel) {
+            player.sendMessage(Text.literal("No loaded terrain extends above sea level in Ocean Sink radius.").formatted(Formatting.RED), true);
+            return;
+        }
+
         if (!TestModeSystem.isEnabled(player.getUuid())) {
             CooldownSystem.get(world.getServer()).setPersistent(player.getUuid(), awakeningCooldownKey(), cfg.poseidonSinkCooldownSeconds * 20);
         }
 
-        SinkTask task = new SinkTask(world, centerX, centerZ, radius, seaLevel, height, loadedChunks);
+        SinkTask task = new SinkTask(world, centerX, centerZ, radius, seaLevel, startY, loadedChunks);
         SINK_TASKS.put(player.getUuid(), task);
         world.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.ENTITY_ELDER_GUARDIAN_CURSE, SoundCategory.PLAYERS, 1.4f, 0.55f);
         VfxSystem.burst(world, ParticleTypes.SPLASH, player.getEntityPos(), 36, 1.2, 0.08);
@@ -221,6 +247,7 @@ public final class PoseidonPower extends Power {
     public void onServerTick(MinecraftServer server) {
         if (server == null || com.yppowers.system.GraceSystem.isActive(server)) {
             SINK_TASKS.clear();
+            activeWaves.clear();
             return;
         }
         Iterator<Map.Entry<UUID, SinkTask>> it = SINK_TASKS.entrySet().iterator();
@@ -239,7 +266,7 @@ public final class PoseidonPower extends Power {
                 continue;
             }
             tickSink(server, owner, task);
-            if (task.terrainComplete && task.itemSweepComplete) {
+            if (task.terrainComplete) {
                 it.remove();
                 worldFinish(server, owner, task);
             }
@@ -279,7 +306,6 @@ public final class PoseidonPower extends Power {
     }
 
     private void tickSink(MinecraftServer server, ServerPlayerEntity player, SinkTask task) {
-        var cfg = YPConfig.get().awakenings;
         task.ticks++;
         if (!task.terrainComplete) {
             int totalColumns = task.chunks.size() * 256;
@@ -296,10 +322,15 @@ public final class PoseidonPower extends Power {
                 long dz = blockZ - task.centerZ;
                 if (dx * dx + dz * dz > (long) task.radius * task.radius) continue;
                 BlockPos pos = new BlockPos(blockX, task.layerY, blockZ);
+                if (!task.world.getWorldBorder().contains(pos)) continue;
                 BlockState state = task.world.getBlockState(pos);
-                if (state.isAir() || !state.isFullCube(task.world, pos) || state.getFluidState().isIn(FluidTags.WATER)
-                        || isProtected(task.world, pos)) continue;
-                if (task.world.breakBlock(pos, true)) {
+                if (state.isAir()
+                        || state.getFluidState().isIn(FluidTags.WATER)
+                        || !TimeDomainManager.mayModifyBlock(task.world, pos)
+                        || isProtected(task.world, pos)) {
+                    continue;
+                }
+                if (task.world.setBlockState(pos, Blocks.AIR.getDefaultState(), 2)) {
                     task.removedBlocks++;
                     task.lastWorkPos = pos;
                 }
@@ -309,32 +340,8 @@ public final class PoseidonPower extends Power {
                 task.layerY--;
                 if (task.layerY < task.seaLevel) {
                     task.terrainComplete = true;
-                    task.itemChunkCursor = 0;
-                    task.itemSweepComplete = false;
                 }
             }
-        }
-
-        if (task.ticks % SINK_ENTITY_SWEEP_INTERVAL == 0 && !task.chunks.isEmpty()) {
-            int chunksToSweep = Math.min(SINK_MAX_CHUNKS_SWEEP, task.chunks.size());
-            for (int i = 0; i < chunksToSweep; i++) {
-                if (task.itemChunkCursor >= task.chunks.size()) {
-                    task.itemSweepComplete = true;
-                    task.itemChunkCursor = 0;
-                }
-                ChunkPos chunk = task.chunks.get(task.itemChunkCursor++);
-                if (!task.world.isChunkLoaded(chunk.x, chunk.z)) continue;
-                Box box = new Box(chunk.x * 16, task.world.getBottomY(), chunk.z * 16,
-                        chunk.x * 16 + 16, task.startY + 1, chunk.z * 16 + 16);
-                for (ItemEntity item : task.world.getEntitiesByClass(ItemEntity.class, box, ItemEntity::isAlive)) {
-                    long dx = (long) item.getX() - task.centerX;
-                    long dz = (long) item.getZ() - task.centerZ;
-                    if (dx * dx + dz * dz <= (long) task.radius * task.radius) {
-                        item.discard();
-                    }
-                }
-            }
-            if (task.itemChunkCursor >= task.chunks.size()) task.itemSweepComplete = true;
         }
 
         if (task.lastWorkPos != null && task.ticks % 10 == 0) {
@@ -364,13 +371,10 @@ public final class PoseidonPower extends Power {
 
     private static List<ChunkPos> snapshotLoadedChunks(ServerWorld world, int centerX, int centerZ, int radius) {
         List<ChunkPos> result = new ArrayList<>();
-        int minChunkX = centerX >> 4;
-        int maxChunkX = (centerX + radius) >> 4;
-        int minChunkZ = centerZ >> 4;
-        int maxChunkZ = (centerZ + radius) >> 4;
+        ChunkBounds bounds = computeChunkBounds(centerX, centerZ, radius);
         long radiusSquared = (long) radius * radius;
-        for (int cx = minChunkX; cx <= maxChunkX; cx++) {
-            for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
+        for (int cx = bounds.minChunkX(); cx <= bounds.maxChunkX(); cx++) {
+            for (int cz = bounds.minChunkZ(); cz <= bounds.maxChunkZ(); cz++) {
                 if (!world.isChunkLoaded(cx, cz)) continue;
                 int closestX = Math.max(cx * 16, Math.min(centerX, cx * 16 + 15));
                 int closestZ = Math.max(cz * 16, Math.min(centerZ, cz * 16 + 15));
@@ -445,6 +449,16 @@ public final class PoseidonPower extends Power {
     @Override
     public void onRespawn(ServerPlayerEntity newPlayer, ServerPlayerEntity oldPlayer) {
         ensureTrident(newPlayer);
+    }
+
+    @Override
+    public void onDisconnect(ServerPlayerEntity player) {
+        SINK_TASKS.remove(player.getUuid());
+    }
+
+    @Override
+    public void onDeath(ServerPlayerEntity player) {
+        SINK_TASKS.remove(player.getUuid());
     }
 
     @Override

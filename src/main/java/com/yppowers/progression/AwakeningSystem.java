@@ -10,10 +10,15 @@ import com.yppowers.system.CooldownSystem;
 import com.yppowers.system.EnergySystem;
 import com.yppowers.system.GraceSystem;
 import com.yppowers.system.TestModeSystem;
+import com.yppowers.system.VfxSystem;
 import net.minecraft.advancement.AdvancementEntry;
 import net.minecraft.advancement.AdvancementProgress;
+import net.minecraft.particle.ParticleTypes;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.sound.SoundCategory;
+import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 import net.minecraft.util.Identifier;
@@ -38,6 +43,31 @@ public final class AwakeningSystem {
         if (server == null || playerId == null || powerId == null) return false;
         if (!YPConfig.get().awakenings.enabled) return false;
         return RitualSystem.isAwakeningUnlocked(server, playerId, powerId);
+    }
+
+    public static boolean tryGrimoireUnlock(ServerPlayerEntity player) {
+        if (player == null || !player.isAlive() || player.isRemoved()) return false;
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server == null || !YPConfig.get().awakenings.enabled) return false;
+        if (GraceSystem.blockAbility(player)) return false;
+        if (EnergySystem.get(server).isBleeding(player.getUuid())) return false;
+
+        Power power = PlayerDataStore.get(server).getPower(player);
+        if (power == null || isAwakened(server, player.getUuid(), power.id())) return false;
+        if (!GrimoireSystem.hasGrimoire(player)) return false;
+
+        RitualStore.get(server).unlockAwakening(player.getUuid(), power.id());
+        if (player.getEntityWorld() instanceof ServerWorld world) {
+            VfxSystem.risingHelix(world, ParticleTypes.TOTEM_OF_UNDYING, player.getEntityPos(), 1.3, 2.8, 28);
+            VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundCategory.PLAYERS, 1.0f, 1.0f);
+        }
+        String suffix = power.hasActiveAwakening()
+                ? " Press Shift+V to activate it!"
+                : " It is now active passively!";
+        player.sendMessage(Text.literal(power.id().displayName()
+                + " Awakening permanently unlocked via Grimoire of Light!" + suffix)
+                .formatted(Formatting.AQUA, Formatting.BOLD), false);
+        return true;
     }
 
     public static void activate(ServerPlayerEntity player) {
@@ -68,15 +98,11 @@ public final class AwakeningSystem {
         }
 
         if (!isAwakened(server, player.getUuid(), power.id())) {
-            if (!GrimoireSystem.hasGrimoire(player)) {
-                player.sendMessage(Text.literal("Carry the Grimoire of Light and activate this Awakening once to unlock it permanently.")
-                        .formatted(Formatting.GOLD), true);
-                return;
-            }
-            RitualStore.get(server).unlockAwakening(player.getUuid(), power.id());
-            player.sendMessage(Text.literal(power.id().displayName()
-                    + " Awakening permanently unlocked. You no longer need to carry the Grimoire for its moves.")
-                    .formatted(Formatting.AQUA), false);
+            if (tryGrimoireUnlock(player)) return;
+            player.sendMessage(Text.literal("Awakening locked! Complete your Ritual ("
+                    + RitualSystem.progressSummary(server, player.getUuid(), power.id())
+                    + ") or carry the Grimoire of Light and press Awakening to unlock permanently.")
+                    .formatted(Formatting.YELLOW), true);
             return;
         }
 

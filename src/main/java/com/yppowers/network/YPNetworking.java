@@ -315,6 +315,18 @@ public final class YPNetworking {
             return;
         }
 
+        if (slot == AbilitySlot.AWAKENING && !GrimoireSystem.isSkillsetActive(player)) {
+            Power assigned = PlayerDataStore.get(server).getPower(player);
+            if (assigned != null
+                    && !AwakeningSystem.isAwakened(server, player.getUuid(), assigned.id())
+                    && GrimoireSystem.hasGrimoire(player)) {
+                if (AwakeningSystem.tryGrimoireUnlock(player)) {
+                    syncHud(player);
+                    return;
+                }
+            }
+        }
+
         // Shift+V toggles Grimoire Mode whenever carrying the Grimoire in hand (or already in Grimoire Mode)
         if (slot == AbilitySlot.AWAKENING && (GrimoireSystem.isSkillsetActive(player)
                 || player.getMainHandStack().isOf(YPItems.GRIMOIRE_OF_LIGHT)

@@ -7,6 +7,7 @@ import com.yppowers.core.AbilitySpec;
 import com.yppowers.core.PlayerDataStore;
 import com.yppowers.core.Power;
 import com.yppowers.core.PowerId;
+import com.yppowers.progression.AwakeningSystem;
 import com.yppowers.progression.RitualSystem;
 import com.yppowers.system.AllianceSystem;
 import com.yppowers.system.CombatUtil;
@@ -15,6 +16,8 @@ import com.yppowers.system.GraceSystem;
 import com.yppowers.system.SummonSystem;
 import com.yppowers.system.TestModeSystem;
 import com.yppowers.system.VfxSystem;
+import net.minecraft.enchantment.EnchantmentHelper;
+import net.minecraft.enchantment.Enchantments;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.LivingEntity;
@@ -29,6 +32,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.particle.DustParticleEffect;
 import net.minecraft.particle.ParticleTypes;
+import net.minecraft.registry.RegistryKeys;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -86,19 +90,19 @@ public final class FalloutWarriorPower extends Power {
     }
 
     @Override
+    public boolean hasPassiveAwakening() {
+        return true;
+    }
+
+    @Override
+    public double awakeningEnergyCost(ServerPlayerEntity player) {
+        return YPConfig.get().awakenings.falloutToxicBombEnergyCost;
+    }
+
+    @Override
     public void onAwakeningActivate(ServerPlayerEntity player) {
         if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
         var cfg = YPConfig.get().awakenings;
-        int cooldown = CooldownSystem.get(world.getServer()).getRemaining(player.getUuid(), awakeningCooldownKey());
-        if (cooldown > 0) {
-            player.sendMessage(Text.literal("Toxic Bomb recharging: " + ((cooldown + 19) / 20) + "s")
-                    .formatted(Formatting.YELLOW), true);
-            return;
-        }
-        double cost = cfg.falloutToxicBombEnergyCost;
-        if (cost > 0.0 && !com.yppowers.system.EnergySystem.get(world.getServer()).trySpend(player, cost, "Toxic Bomb")) {
-            return;
-        }
         double radius = Math.max(2.0, cfg.falloutToxicBombRadius);
         Box area = player.getBoundingBox().expand(radius);
         int victims = 0;
@@ -107,9 +111,12 @@ public final class FalloutWarriorPower extends Power {
             if (target.getEntityPos().distanceTo(player.getEntityPos()) > radius) continue;
             target.damage(world, world.getDamageSources().indirectMagic(player, player),
                     (float) cfg.falloutToxicBombDamage);
-            target.addStatusEffect(new StatusEffectInstance(StatusEffects.POISON,
-                    Math.max(20, cfg.falloutToxicBombPoisonTicks), Math.max(0, cfg.falloutToxicBombPoisonAmplifier), false, true, true));
+            if (cfg.falloutToxicBombPoisonTicks > 0) {
+                target.addStatusEffect(new StatusEffectInstance(StatusEffects.POISON,
+                        cfg.falloutToxicBombPoisonTicks, Math.max(0, cfg.falloutToxicBombPoisonAmplifier), false, true, true));
+            }
             target.addStatusEffect(new StatusEffectInstance(StatusEffects.WITHER, 60, 1, false, true, true));
+            RitualSystem.tagEntityCredit(player, PowerId.FALLOUT_WARRIOR, "fallout_minion_kills", target, 100);
             victims++;
         }
         if (!TestModeSystem.isEnabled(player.getUuid())) {
@@ -199,6 +206,11 @@ public final class FalloutWarriorPower extends Power {
         int toSpawn = Math.min(cfg.minionsPerCast, Math.max(0, cfg.activeMinionCap - current));
         if (toSpawn <= 0) return;
 
+        boolean awakened = AwakeningSystem.isAwakened(world.getServer(), player.getUuid(), PowerId.FALLOUT_WARRIOR);
+        var cfgAwake = YPConfig.get().awakenings;
+        double hpMult = awakened ? cfgAwake.falloutMinionHealthMultiplier : 1.0;
+        double dmgMult = awakened ? cfgAwake.falloutMinionDamageMultiplier : 1.0;
+
         for (int i = 0; i < toSpawn; i++) {
             double angle = (Math.PI * 2.0 * i) / toSpawn;
             double sx = player.getX() + Math.cos(angle) * 2.2;
@@ -210,8 +222,12 @@ public final class FalloutWarriorPower extends Power {
                 if (v == null) continue;
                 v.equipStack(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_AXE));
                 v.setEquipmentDropChance(EquipmentSlot.MAINHAND, 0.0f);
-                v.setCustomName(Text.literal("Rad Assassin").formatted(Formatting.GREEN));
-                setBaseAttr(v, EntityAttributes.MAX_HEALTH, cfg.assassinHealth);
+                v.setCustomName(Text.literal(awakened ? "Empowered Rad Assassin" : "Rad Assassin").formatted(Formatting.GREEN));
+                setBaseAttr(v, EntityAttributes.MAX_HEALTH, cfg.assassinHealth * hpMult);
+                var atkInst = v.getAttributeInstance(EntityAttributes.ATTACK_DAMAGE);
+                if (atkInst != null && dmgMult != 1.0) {
+                    atkInst.setBaseValue(atkInst.getBaseValue() * dmgMult);
+                }
                 if (v.getAttributeInstance(EntityAttributes.MOVEMENT_SPEED) != null) {
                     v.getAttributeInstance(EntityAttributes.MOVEMENT_SPEED).setBaseValue(0.35 * cfg.assassinSpeedMultiplier);
                 }
@@ -219,12 +235,33 @@ public final class FalloutWarriorPower extends Power {
             } else {
                 PillagerEntity p = EntityType.PILLAGER.create(world, SpawnReason.TRIGGERED);
                 if (p == null) continue;
-                p.equipStack(EquipmentSlot.MAINHAND, new ItemStack(Items.CROSSBOW));
+                ItemStack crossbow = new ItemStack(Items.CROSSBOW);
+                if (awakened && dmgMult > 1.0) {
+                    var reg = world.getRegistryManager().getOrThrow(RegistryKeys.ENCHANTMENT);
+                    EnchantmentHelper.apply(crossbow, builder -> {
+                        builder.add(reg.getOrThrow(Enchantments.QUICK_CHARGE), dmgMult >= 2.0 ? 2 : 1);
+                        builder.add(reg.getOrThrow(Enchantments.PIERCING), 1);
+                    });
+                }
+                p.equipStack(EquipmentSlot.MAINHAND, crossbow);
                 p.setEquipmentDropChance(EquipmentSlot.MAINHAND, 0.0f);
                 boolean healer = role == 0;
-                p.setCustomName(Text.literal(healer ? "Rad Healer" : "Rad Defender").formatted(healer ? Formatting.GREEN : Formatting.DARK_GREEN));
+                String baseName = healer ? "Rad Healer" : "Rad Defender";
+                p.setCustomName(Text.literal(awakened ? "Empowered " + baseName : baseName)
+                        .formatted(healer ? Formatting.GREEN : Formatting.DARK_GREEN));
                 if (healer) p.addCommandTag("yppowers_rad_healer");
-                setBaseAttr(p, EntityAttributes.MAX_HEALTH, healer ? cfg.healerHealth : cfg.defenderHealth);
+                setBaseAttr(p, EntityAttributes.MAX_HEALTH, (healer ? cfg.healerHealth : cfg.defenderHealth) * hpMult);
+                if (awakened) {
+                    var atkInst = p.getAttributeInstance(EntityAttributes.ATTACK_DAMAGE);
+                    if (atkInst != null && dmgMult != 1.0) {
+                        atkInst.setBaseValue(atkInst.getBaseValue() * dmgMult);
+                    }
+                    if (dmgMult > 1.0) {
+                        int strAmp = dmgMult >= 2.0 ? 1 : 0;
+                        p.addStatusEffect(new StatusEffectInstance(StatusEffects.STRENGTH,
+                                Math.max(200, cfg.minionLifespanTicks), strAmp, false, false));
+                    }
+                }
                 mob = p;
             }
             mob.refreshPositionAndAngles(sx, player.getY(), sz, player.getYaw(), 0.0f);
@@ -239,7 +276,8 @@ public final class FalloutWarriorPower extends Power {
 
         CooldownSystem.get(world.getServer()).set(player.getUuid(), CD_SQUAD, cfg.minionSummonCooldownTicks);
         VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.ENTITY_WARDEN_EMERGE, SoundCategory.PLAYERS, 0.9f, 1.1f);
-        player.sendMessage(Text.literal("Radioactive Squad deployed!").formatted(Formatting.GREEN), true);
+        player.sendMessage(Text.literal(awakened ? "Empowered Radioactive Squad deployed!" : "Radioactive Squad deployed!")
+                .formatted(Formatting.GREEN), true);
     }
 
     private void spawnToxicPool(ServerPlayerEntity player) {

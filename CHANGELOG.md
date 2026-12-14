@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.0.5 — Clean Remake & Audit Hardening (Java 21)
+
+### Core Progression, Self-Help & Dual Awakening Unlock
+- **Self-Help Power Assignment**: Added `/yp self-help enable|disable|status`, `/yp self-help <power>` (one-time per player, blocked while in Grimoire Mode, immediate HUD sync), and `/yp self-help reset <player>`.
+- **Dual-Path Awakening Unlock**: Awakenings for all 17 powers can now be permanently unlocked either by completing the power's Ritual **or** by carrying the Grimoire of Light and pressing `Shift+V` (including passive and `Shift+V`-bound powers, resolved cleanly before Grimoire Mode hand-toggle).
+
+### Power Updates & Bug Fixes
+- **Shadow Archer (`Duskfall` Bow, Mob Dominion & Mob Riding)**: Remade `duskfall_bow` as a real unbreakable `BowItem` with custom shadow-violet bow + 3 pulling textures/models and lang entry; capped passive Mob Dominion at 16 non-boss mobs with `shouldMobIgnore` and full Grace/death/disconnect/Grimoire cleanup; restricted active Mob Riding (`Shift+V`) to valid non-boss `MobEntity` targets with a 2-second cooldown.
+- **Poseidon (Ocean Sink Hardening)**: Fixed all-4-quadrant chunk bounds (`computeChunkBounds`), surface max-Y scanning across loaded chunks, direct `AwakeningConfig.poseidonSinkRadius` (`8..128`, default `64`), non-loot-destroying block clearing (`setBlockState`), `TimeDomainManager` / world-border checks, and Grace/death/disconnect cleanup.
+- **The GOAT**: Retained `+2.4` Step Height and gap-sprint leaping (with 6-tick leap debounce) and implemented passive **High-Speed Ram** Awakening (entity ramming, `yummy_kebab` advancement credit, and safe hardness-gated block smashing).
+- **Fallout Warrior**: Delegated Toxic Bomb cooldown/Energy/TestMode to `AwakeningSystem` and wired `falloutMinionHealthMultiplier` / `falloutMinionDamageMultiplier` into `summonSquad` when Awakened.
+- **Spidey & Boots of the Sky**: Retained Spidey passive Regeneration II + sprint wall-climbing (with elytra guard and `fallDistance` reset) and Boots of the Sky `FLY_INTO_WALL` immunity while gliding.
+
 ## 3.0.2 — Pre-Rebalance Numbers Revert & Deep Audit Bug-Fix Pass (Java 21)
 
 ### Pre-Rebalance Numbers Revert & Automatic Migration (`schemaVersion = 6`)
