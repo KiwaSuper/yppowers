@@ -28,6 +28,7 @@ public abstract class TimeCloneSkinRendererMixin {
         if (customName != null) {
             String raw = customName.getString();
             if (raw.startsWith("YPCLONE|")) {
+                state.displayName = null;
                 String[] parts = raw.split("\\|", 3);
                 if (parts.length == 3) {
                     try {

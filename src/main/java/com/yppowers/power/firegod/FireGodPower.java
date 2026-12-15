@@ -35,10 +35,12 @@ import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.entity.mob.WitherSkeletonEntity;
 import net.minecraft.entity.mob.ZoglinEntity;
 import net.minecraft.entity.mob.ZombifiedPiglinEntity;
-import net.minecraft.entity.projectile.FireballEntity;
+import net.minecraft.entity.projectile.ExplosiveProjectileEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
+import net.minecraft.nbt.NbtCompound;
 import net.minecraft.particle.ParticleTypes;
+import net.minecraft.registry.RegistryKeys;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -46,11 +48,13 @@ import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.EntityHitResult;
-import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.World;
 
 import java.util.List;
 import java.util.Map;
@@ -182,8 +186,8 @@ public final class FireGodPower extends Power {
         int cdTicks = YPConfig.get().awakenings.witherAscendanceCooldownSeconds * 20;
         WITHER_FORM_TICKS.put(player.getUuid(), durTicks);
         FlightSystem.grant(player, FlightSystem.Source.WITHER_ASCENDANCE);
-        player.addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, durTicks, 1, false, true));
-        player.addStatusEffect(new StatusEffectInstance(StatusEffects.ABSORPTION, durTicks, 2, false, true));
+        player.addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 30, 1, false, false));
+        player.addStatusEffect(new StatusEffectInstance(StatusEffects.ABSORPTION, 30, 2, false, false));
         if (!TestModeSystem.isEnabled(player.getUuid())) {
             CooldownSystem.get(world.getServer()).setPersistent(player.getUuid(), awakeningCooldownKey(), cdTicks);
         }
@@ -207,32 +211,61 @@ public final class FireGodPower extends Power {
     private void endWitherForm(ServerPlayerEntity player) {
         if (WITHER_FORM_TICKS.remove(player.getUuid()) != null) {
             FlightSystem.revoke(player, FlightSystem.Source.WITHER_ASCENDANCE);
+            StatusEffectInstance res = player.getStatusEffect(StatusEffects.RESISTANCE);
+            if (res != null && res.getAmplifier() == 1 && res.getDuration() <= 30) {
+                player.removeStatusEffect(StatusEffects.RESISTANCE);
+            }
+            StatusEffectInstance abs = player.getStatusEffect(StatusEffects.ABSORPTION);
+            if (abs != null && abs.getAmplifier() == 2 && abs.getDuration() <= 30) {
+                player.removeStatusEffect(StatusEffects.ABSORPTION);
+            }
+        }
+    }
+
+    private static final class GhastCannonProjectile extends ExplosiveProjectileEntity {
+        GhastCannonProjectile(World world, LivingEntity owner, Vec3d velocity) {
+            super(EntityType.FIREBALL, owner, velocity, world);
+        }
+
+        @Override
+        protected void onEntityHit(EntityHitResult entityHitResult) {
+            if (!(this.getEntityWorld() instanceof ServerWorld world)) return;
+            if (world.getServer() == null || GraceSystem.isActive(world.getServer())
+                    || !(this.getOwner() instanceof ServerPlayerEntity sp)
+                    || !sp.isAlive() || sp.isSpectator()) {
+                this.discard();
+                return;
+            }
+            Entity hit = entityHitResult.getEntity();
+            if (!CombatUtil.canHarm(sp, hit)) {
+                this.discard();
+                return;
+            }
+            detonateGhastCannon(world, this, hit);
+        }
+
+        @Override
+        protected void onBlockHit(BlockHitResult blockHitResult) {
+            if (!(this.getEntityWorld() instanceof ServerWorld world)) return;
+            if (world.getServer() == null || GraceSystem.isActive(world.getServer())
+                    || !(this.getOwner() instanceof ServerPlayerEntity sp)
+                    || !sp.isAlive() || sp.isSpectator()) {
+                this.discard();
+                return;
+            }
+            detonateGhastCannon(world, this, null);
+        }
+
+        @Override
+        public boolean shouldSave() {
+            return false;
         }
     }
 
     private void fireGhastCannon(ServerPlayerEntity player) {
         if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
         Vec3d look = CombatUtil.safeLook(player);
-        FireballEntity fireball = new FireballEntity(world, player, look.multiply(0.1), 0) {
-            @Override
-            protected void onEntityHit(EntityHitResult entityHitResult) {
-                if (!(this.getEntityWorld() instanceof ServerWorld sw)) return;
-                detonateGhastCannon(sw, this, entityHitResult.getEntity());
-            }
-
-            @Override
-            protected void onCollision(HitResult hitResult) {
-                if (!(this.getEntityWorld() instanceof ServerWorld sw)) {
-                    super.onCollision(hitResult);
-                    return;
-                }
-                if (hitResult.getType() == HitResult.Type.ENTITY) {
-                    onEntityHit((EntityHitResult) hitResult);
-                    return;
-                }
-                detonateGhastCannon(sw, this, null);
-            }
-        };
+        GhastCannonProjectile fireball = new GhastCannonProjectile(world, player, look.multiply(0.1));
         fireball.setPosition(player.getX() + look.x * 1.5, player.getEyeY() - 0.1 + look.y * 1.5, player.getZ() + look.z * 1.5);
         fireball.setVelocity(look.multiply(1.8));
         world.spawnEntity(fireball);
@@ -242,10 +275,11 @@ public final class FireGodPower extends Power {
         VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.ENTITY_GHAST_SHOOT, SoundCategory.PLAYERS, 1.0f, 1.0f);
     }
 
-    private static void detonateGhastCannon(ServerWorld world, FireballEntity fireball, Entity directHit) {
+    private static void detonateGhastCannon(ServerWorld world, ExplosiveProjectileEntity fireball, Entity directHit) {
         if (fireball.isRemoved()) return;
         if (world.getServer() == null || GraceSystem.isActive(world.getServer())
-                || !(fireball.getOwner() instanceof ServerPlayerEntity sp) || !sp.isAlive()) {
+                || !(fireball.getOwner() instanceof ServerPlayerEntity sp)
+                || !sp.isAlive() || sp.isSpectator()) {
             fireball.discard();
             return;
         }
@@ -267,6 +301,7 @@ public final class FireGodPower extends Power {
                 for (int dz = -1; dz <= 1; dz++) {
                     if (dx * dx + dy * dy + dz * dz > 2) continue;
                     BlockPos p = center.add(dx, dy, dz);
+                    if (!world.getWorldBorder().contains(p)) continue;
                     if (!TimeDomainManager.mayModifyBlock(world, p)) continue;
                     var st = world.getBlockState(p);
                     if (!st.isAir() && !TempBlockSystem.isProtectedBlock(world, p, st) && st.getHardness(world, p) >= 0.0f && st.getHardness(world, p) <= 4.0f) {
@@ -345,6 +380,16 @@ public final class FireGodPower extends Power {
                 player.sendMessage(Text.literal("Wither Ascendance ended.").formatted(Formatting.GRAY), true);
             } else {
                 WITHER_FORM_TICKS.put(player.getUuid(), wt - 1);
+                StatusEffectInstance res = player.getStatusEffect(StatusEffects.RESISTANCE);
+                if (res == null || res.getAmplifier() < 1
+                        || (res.getAmplifier() == 1 && res.getDuration() <= 10)) {
+                    player.addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 30, 1, false, false));
+                }
+                StatusEffectInstance abs = player.getStatusEffect(StatusEffects.ABSORPTION);
+                if (abs == null || abs.getAmplifier() < 2
+                        || (abs.getAmplifier() == 2 && abs.getDuration() <= 10)) {
+                    player.addStatusEffect(new StatusEffectInstance(StatusEffects.ABSORPTION, 30, 2, false, false));
+                }
                 if (wt % 5 == 0 && player.getEntityWorld() instanceof ServerWorld world) {
                     VfxSystem.burst(world, ParticleTypes.SOUL_FIRE_FLAME, player.getEntityPos().add(0, 1.0, 0), 4, 0.5, 0.02);
                 }
@@ -364,16 +409,43 @@ public final class FireGodPower extends Power {
 
     private record FurnaceEmberLoc(net.minecraft.registry.RegistryKey<net.minecraft.world.World> worldKey, BlockPos pos) {}
     public static final String KEY_EMBER_OWNER = "YPOwnerUuid";
-    private static final Map<UUID, java.util.Set<FurnaceEmberLoc>> FURNACE_EMBERS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final String NBT_FURNACE_EMBERS = "FurnaceEmbers";
+
+    private static String furnaceLocKey(FurnaceEmberLoc loc) {
+        return loc.worldKey().getValue() + "|" + loc.pos().getX() + "|" + loc.pos().getY() + "|" + loc.pos().getZ();
+    }
+
+    private static FurnaceEmberLoc parseFurnaceLoc(String key) {
+        String[] parts = key.split("\\|");
+        if (parts.length != 4) return null;
+        try {
+            Identifier dim = Identifier.of(parts[0]);
+            var worldKey = net.minecraft.registry.RegistryKey.of(RegistryKeys.WORLD, dim);
+            return new FurnaceEmberLoc(worldKey,
+                    new BlockPos(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3])));
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
 
     public static void recordFurnaceEmber(ItemStack stack, net.minecraft.block.entity.AbstractFurnaceBlockEntity furnace) {
         if (stack == null || furnace == null || !(furnace.getWorld() instanceof ServerWorld sw)) return;
         String raw = ItemMarkerUtil.getString(stack, KEY_EMBER_OWNER, "");
         if (raw == null || raw.isEmpty()) return;
+        MinecraftServer server = sw.getServer();
+        if (server == null) return;
         try {
             UUID ownerId = UUID.fromString(raw);
-            FURNACE_EMBERS.computeIfAbsent(ownerId, ignored -> java.util.concurrent.ConcurrentHashMap.newKeySet())
-                    .add(new FurnaceEmberLoc(sw.getRegistryKey(), furnace.getPos().toImmutable()));
+            FurnaceEmberLoc loc = new FurnaceEmberLoc(sw.getRegistryKey(), furnace.getPos().toImmutable());
+            String locKey = furnaceLocKey(loc);
+            var store = com.yppowers.core.PlayerDataStore.get(server);
+            NbtCompound nbt = store.getPowerNbt(ownerId, PowerId.FIRE_GOD);
+            NbtCompound embers = nbt.getCompoundOrEmpty(NBT_FURNACE_EMBERS);
+            if (!embers.getBoolean(locKey, false)) {
+                embers.putBoolean(locKey, true);
+                nbt.put(NBT_FURNACE_EMBERS, embers);
+                store.markDirty();
+            }
         } catch (IllegalArgumentException ignored) {}
     }
 
@@ -392,16 +464,27 @@ public final class FireGodPower extends Power {
             return true;
         }
         ServerPlayerEntity owner = server.getPlayerManager().getPlayer(ownerId);
-        return owner != null && !SoulboundItemSystem.find(owner, PowerId.FIRE_GOD, EMBER_TAG).isEmpty();
+        // Offline owners cannot be validated safely; leave their furnace copies untouched.
+        return owner != null && SoulboundItemSystem.find(owner, PowerId.FIRE_GOD, EMBER_TAG).isEmpty();
     }
 
     private static void clearFurnaceEmber(MinecraftServer server, UUID ownerId) {
-        java.util.Set<FurnaceEmberLoc> locs = FURNACE_EMBERS.remove(ownerId);
-        if (locs == null || locs.isEmpty() || server == null) return;
+        if (server == null) return;
+        var store = com.yppowers.core.PlayerDataStore.get(server);
+        NbtCompound nbt = store.getPowerNbt(ownerId, PowerId.FIRE_GOD);
+        NbtCompound embers = nbt.getCompoundOrEmpty(NBT_FURNACE_EMBERS);
+        if (embers.isEmpty()) return;
         String ownerStr = ownerId.toString();
-        for (FurnaceEmberLoc loc : locs) {
+        NbtCompound remaining = new NbtCompound();
+        for (String key : embers.getKeys()) {
+            FurnaceEmberLoc loc = parseFurnaceLoc(key);
+            if (loc == null) continue;
             ServerWorld world = server.getWorld(loc.worldKey());
             if (world == null) continue;
+            if (!world.isChunkLoaded(loc.pos())) {
+                remaining.putBoolean(key, true);
+                continue;
+            }
             if (world.getBlockEntity(loc.pos()) instanceof net.minecraft.block.entity.AbstractFurnaceBlockEntity furnace) {
                 boolean changed = false;
                 for (int i = 0; i < furnace.size(); i++) {
@@ -417,12 +500,14 @@ public final class FireGodPower extends Power {
                 if (changed) furnace.markDirty();
             }
         }
+        if (remaining.isEmpty()) nbt.remove(NBT_FURNACE_EMBERS);
+        else nbt.put(NBT_FURNACE_EMBERS, remaining);
+        store.markDirty();
     }
 
     @Override
     public void onServerStopped(MinecraftServer server) {
         WITHER_FORM_TICKS.clear();
-        FURNACE_EMBERS.clear();
     }
 
     @Override
@@ -475,9 +560,6 @@ public final class FireGodPower extends Power {
 
     private static void ensureEmber(ServerPlayerEntity player) {
         ItemStack existing = SoulboundItemSystem.find(player, PowerId.FIRE_GOD, EMBER_TAG);
-        if (existing.isEmpty()) {
-            clearFurnaceEmber(player.getEntityWorld().getServer(), player.getUuid());
-        }
         ItemStack ember = SoulboundItemSystem.ensureEquippedOrPresent(player, PowerId.FIRE_GOD, EMBER_TAG, () -> {
             ItemStack rod = new ItemStack(Items.BLAZE_ROD);
             rod.set(DataComponentTypes.CUSTOM_NAME, Text.literal("Ember of the Undying Flame").formatted(Formatting.GOLD, Formatting.BOLD));
@@ -487,6 +569,9 @@ public final class FireGodPower extends Power {
         });
         if (!ember.isEmpty()) {
             ItemMarkerUtil.setString(ember, KEY_EMBER_OWNER, player.getUuid().toString());
+            if (existing.isEmpty()) {
+                clearFurnaceEmber(player.getEntityWorld().getServer(), player.getUuid());
+            }
         }
     }
 }

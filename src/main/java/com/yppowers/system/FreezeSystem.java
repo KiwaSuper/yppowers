@@ -79,11 +79,13 @@ public final class FreezeSystem {
     }
 
     private static void captureAnchor(ServerPlayerEntity player) {
-        Entity anchorEntity = player.hasVehicle() && player.getRootVehicle() != null ? player.getRootVehicle() : player;
+        boolean mounted = player.hasVehicle() && player.getRootVehicle() != null && player.getRootVehicle() != player;
+        Entity anchorEntity = mounted ? player.getRootVehicle() : player;
         FROZEN_ANCHORS.put(player.getUuid(), new FrozenAnchor(
                 player.getEntityWorld().getRegistryKey(),
                 anchorEntity.getX(), anchorEntity.getY(), anchorEntity.getZ(),
-                player.getYaw(), player.getPitch()));
+                mounted ? anchorEntity.getYaw() : player.getYaw(),
+                mounted ? anchorEntity.getPitch() : player.getPitch()));
     }
 
     public static void updateAnchor(ServerPlayerEntity player) {
@@ -245,15 +247,17 @@ public final class FreezeSystem {
 
                 if (player.hasVehicle() && player.getRootVehicle() != null && player.getRootVehicle() != player) {
                     Entity root = player.getRootVehicle();
-                    root.setVelocity(Vec3d.ZERO);
-                    if (player.getEntityWorld().getRegistryKey().equals(anchor.worldKey())) {
-                        double dx = root.getX() - anchor.x();
-                        double dy = root.getY() - anchor.y();
-                        double dz = root.getZ() - anchor.z();
-                        if (dx * dx + dy * dy + dz * dz > 0.0025) {
-                            root.refreshPositionAndAngles(anchor.x(), anchor.y(), anchor.z(), anchor.yaw(), anchor.pitch());
-                            player.networkHandler.sendPacket(
-                                    net.minecraft.network.packet.s2c.play.VehicleMoveS2CPacket.fromVehicle(root));
+                    if (root.getControllingPassenger() == player) {
+                        root.setVelocity(Vec3d.ZERO);
+                        if (player.getEntityWorld().getRegistryKey().equals(anchor.worldKey())) {
+                            double dx = root.getX() - anchor.x();
+                            double dy = root.getY() - anchor.y();
+                            double dz = root.getZ() - anchor.z();
+                            if (dx * dx + dy * dy + dz * dz > 0.0025) {
+                                root.refreshPositionAndAngles(anchor.x(), anchor.y(), anchor.z(), anchor.yaw(), anchor.pitch());
+                                player.networkHandler.sendPacket(
+                                        net.minecraft.network.packet.s2c.play.VehicleMoveS2CPacket.fromVehicle(root));
+                            }
                         }
                     }
                     continue;

@@ -51,6 +51,8 @@ public abstract class ServerPlayNetworkHandlerMixin implements FreezeNetworkAcce
         this.yppowers$clearFloatingTicks();
         FreezeSystem.FrozenAnchor anchor = FreezeSystem.getAnchor(this.player.getUuid());
         if (anchor != null
+                && !this.player.hasVehicle()
+                && this.player.isAlive()
                 && this.player.getEntityWorld().getRegistryKey().equals(anchor.worldKey())
                 && this.requestedTeleportPos == null) {
             double px = packet.getX(this.player.getX());
@@ -75,11 +77,11 @@ public abstract class ServerPlayNetworkHandlerMixin implements FreezeNetworkAcce
         if (this.player == null || !FreezeSystem.isMovementLocked(this.player)) return;
         this.yppowers$clearFloatingTicks();
         Entity root = this.player.getRootVehicle();
-        if (root != null && root != this.player) {
+        if (root != null && root != this.player && root.getControllingPassenger() == this.player) {
             root.setVelocity(Vec3d.ZERO);
             FreezeSystem.FrozenAnchor anchor = FreezeSystem.getAnchor(this.player.getUuid());
             if (anchor != null && this.player.getEntityWorld().getRegistryKey().equals(anchor.worldKey())) {
-                root.refreshPositionAndAngles(anchor.x(), anchor.y(), anchor.z(), anchor.yaw(), anchor.pitch());
+                root.refreshPositionAndAngles(anchor.x(), anchor.y(), anchor.z(), root.getYaw(), root.getPitch());
                 ((ServerPlayNetworkHandler) (Object) this).sendPacket(VehicleMoveS2CPacket.fromVehicle(root));
             }
         }

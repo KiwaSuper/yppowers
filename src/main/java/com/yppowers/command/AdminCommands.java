@@ -56,6 +56,11 @@ final class AdminCommands {
                             CombatTagSystem.clearAll();
                             FlightSystem.clearForGrace(server);
                             FreezeSystem.clearAllWithSync(server);
+                            EnergySystem energy = EnergySystem.get(server);
+                            for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
+                                energy.clearBleeding(p.getUuid());
+                                YPNetworking.syncHud(p);
+                            }
                             server.getPlayerManager().broadcast(
                                     Text.literal("Grace period started for " + minutes
                                             + (minutes == 1 ? " minute" : " minutes")
@@ -146,7 +151,13 @@ final class AdminCommands {
         yp.then(CommandManager.literal("config")
                 .requires(YPCommands::isOp)
                 .then(CommandManager.literal("reload").executes(ctx -> {
-                    YPConfig.load();
+                    if (!YPConfig.reload()) {
+                        ctx.getSource().sendFeedback(() -> Text.literal(
+                                "Failed to reload config/yppowers.json (invalid JSON); keeping existing configuration.")
+                                .formatted(Formatting.RED), false);
+                        return 0;
+                    }
+                    ArtifactSpawnSystem.serverStarted(ctx.getSource().getServer());
                     GlobalHealthSystem.applyAll(ctx.getSource().getServer());
                     var store = com.yppowers.core.PlayerDataStore.get(ctx.getSource().getServer());
                     for (ServerPlayerEntity p : ctx.getSource().getServer().getPlayerManager().getPlayerList()) {
@@ -199,11 +210,29 @@ final class AdminCommands {
                         .then(CommandManager.argument("player", EntityArgumentType.player())
                                 .executes(ctx -> {
                                     ServerPlayerEntity target = EntityArgumentType.getPlayer(ctx, "player");
-                                    ItemStack stack = new ItemStack(YPItems.WEB_SLINGERS);
-                                    stack.set(DataComponentTypes.CUSTOM_NAME,
-                                            Text.literal("Web Slingers").formatted(Formatting.AQUA, Formatting.BOLD));
-                                    com.yppowers.system.SoulboundItemSystem.mark(stack, com.yppowers.core.PowerId.SPIDEY, "spidey_web_slingers");
-                                    if (!target.giveItemStack(stack)) target.dropItem(stack, false);
+                                    MinecraftServer server = ctx.getSource().getServer();
+                                    if (!target.isAlive() || target.isSpectator()) {
+                                        ctx.getSource().sendFeedback(() -> Text.literal(
+                                                target.getName().getString() + " is not alive.").formatted(Formatting.RED), false);
+                                        return 0;
+                                    }
+                                    if (!com.yppowers.core.PlayerDataStore.get(server).hasPower(target, com.yppowers.core.PowerId.SPIDEY)) {
+                                        ctx.getSource().sendFeedback(() -> Text.literal(
+                                                target.getName().getString() + " must have the Spidey power.").formatted(Formatting.RED), false);
+                                        return 0;
+                                    }
+                                    ItemStack issued = com.yppowers.system.SoulboundItemSystem.ensureEquippedOrPresent(
+                                            target, com.yppowers.core.PowerId.SPIDEY, "spidey_web_slingers", () -> {
+                                                ItemStack stack = new ItemStack(YPItems.WEB_SLINGERS);
+                                                stack.set(DataComponentTypes.CUSTOM_NAME,
+                                                        Text.literal("Web Slingers").formatted(Formatting.AQUA, Formatting.BOLD));
+                                                return stack;
+                                            });
+                                    if (issued.isEmpty()) {
+                                        ctx.getSource().sendFeedback(() -> Text.literal(
+                                                target.getName().getString() + " has no inventory space.").formatted(Formatting.RED), false);
+                                        return 0;
+                                    }
                                     ctx.getSource().sendFeedback(() -> Text.literal("Gave Web Slingers to "
                                             + target.getName().getString()).formatted(Formatting.GREEN), true);
                                     return 1;

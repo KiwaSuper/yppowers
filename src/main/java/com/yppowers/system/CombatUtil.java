@@ -18,15 +18,33 @@ import java.util.UUID;
  */
 public final class CombatUtil {
     private static final ThreadLocal<UUID> ACTIVE_VANILLA_MELEE_PLAYER = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> VANILLA_MELEE_HIT_LANDED = new ThreadLocal<>();
 
     private CombatUtil() {}
 
     public static void beginVanillaMelee(UUID playerId) {
         ACTIVE_VANILLA_MELEE_PLAYER.set(playerId);
+        VANILLA_MELEE_HIT_LANDED.set(false);
+    }
+
+    public static void markVanillaMeleeHitLanded(UUID playerId) {
+        if (playerId != null && playerId.equals(ACTIVE_VANILLA_MELEE_PLAYER.get())) {
+            VANILLA_MELEE_HIT_LANDED.set(true);
+        }
+    }
+
+    public static boolean didVanillaMeleeHitLand(UUID playerId) {
+        return playerId != null && playerId.equals(ACTIVE_VANILLA_MELEE_PLAYER.get())
+                && Boolean.TRUE.equals(VANILLA_MELEE_HIT_LANDED.get());
     }
 
     public static void endVanillaMelee() {
-        ACTIVE_VANILLA_MELEE_PLAYER.remove();
+        try {
+            ACTIVE_VANILLA_MELEE_PLAYER.remove();
+            VANILLA_MELEE_HIT_LANDED.remove();
+        } catch (RuntimeException ignored) {
+            // ThreadLocal removal is best-effort; never let cleanup mask attack completion.
+        }
     }
 
     public static boolean isVanillaMeleeActive(UUID playerId) {
@@ -71,10 +89,12 @@ public final class CombatUtil {
         if (server == null || GraceSystem.isActive(server)) return null;
 
         LivingEntity attacker = owner.getAttacker();
-        if (attacker != null && canHarm(owner, attacker)) return attacker;
+        if (attacker != null && attacker.getEntityWorld() == world
+                && owner.squaredDistanceTo(attacker) <= radius * radius && canHarm(owner, attacker)) return attacker;
 
         LivingEntity victim = owner.getAttacking();
-        if (victim != null && canHarm(owner, victim)) return victim;
+        if (victim != null && victim.getEntityWorld() == world
+                && owner.squaredDistanceTo(victim) <= radius * radius && canHarm(owner, victim)) return victim;
 
         LivingEntity best = null;
         double bestDistSq = radius * radius;

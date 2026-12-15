@@ -448,7 +448,7 @@ public final class GoatPower extends Power {
             maxSpeedHoldTicks.remove(uuid);
             activeRamming.remove(uuid);
             gapLeapCooldown.remove(uuid);
-            removeModifier(player, EntityAttributes.MOVEMENT_SPEED, MOD_SPRINT);
+            clearPassiveAttributes(player);
             sprintTicks.remove(uuid);
             sprintResetDelay.remove(uuid);
             return;
@@ -473,17 +473,35 @@ public final class GoatPower extends Power {
         } else {
             // Pay back deferred Overdrive damage debt gradually
             double debt = getDamageDebt(player);
-            if (debt > 0.0 && player.isAlive()
+            if (debt > 0.0 && player.isAlive() && !player.isCreative() && !player.isSpectator()
                     && server.getTicks() % Math.max(1, cfg.overdriveDebtReleaseIntervalTicks) == 0
                     && player.getEntityWorld() instanceof ServerWorld world) {
                 double release = Math.min(debt, Math.max(0.1, cfg.overdriveDebtReleasePerHit));
-                setDamageDebt(player, Math.max(0.0, debt - release));
-                player.damage(world, world.getDamageSources().magic(), (float) release);
+                player.timeUntilRegen = 0;
+                float before = player.getHealth();
+                float drain = (float) Math.min(before, release);
+                if (drain > 0.0f) {
+                    if (before - drain <= 0.0f) {
+                        boolean applied = player.damage(world, world.getDamageSources().outOfWorld(), drain);
+                        if (applied) {
+                            setDamageDebt(player, Math.max(0.0, debt - release));
+                        }
+                    } else {
+                        player.setHealth(before - drain);
+                        player.animateDamage(0.0f);
+                        world.sendEntityDamage(player, world.getDamageSources().magic());
+                        setDamageDebt(player, Math.max(0.0, debt - release));
+                    }
+                }
             }
         }
 
         // Passives
         if (arePassivesEnabled(player)) {
+            EntityAttributeInstance healthAttr = player.getAttributeInstance(EntityAttributes.MAX_HEALTH);
+            if (healthAttr != null && healthAttr.getModifier(MOD_HEALTH) == null) {
+                applyPassiveAttributes(player);
+            }
             StatusEffectInstance jb = player.getStatusEffect(StatusEffects.JUMP_BOOST);
             if (jb == null || (jb.getAmplifier() == cfg.jumpBoostAmplifier && jb.getDuration() <= 10)) {
                 player.addStatusEffect(new StatusEffectInstance(StatusEffects.JUMP_BOOST, 40, cfg.jumpBoostAmplifier, false, false));
@@ -577,17 +595,36 @@ public final class GoatPower extends Power {
     }
 
     private void applyPassiveAttributes(ServerPlayerEntity player) {
+        EntityAttributeInstance healthAttr = player.getAttributeInstance(EntityAttributes.MAX_HEALTH);
+        boolean hadHealthModifier = healthAttr != null && healthAttr.getModifier(MOD_HEALTH) != null;
+        double healthRatio = player.getMaxHealth() > 0.0f
+                ? Math.max(0.0, Math.min(1.0, player.getHealth() / player.getMaxHealth()))
+                : 1.0;
         setModifier(player, EntityAttributes.MAX_HEALTH, MOD_HEALTH, 10.0, EntityAttributeModifier.Operation.ADD_VALUE);
         setModifier(player, EntityAttributes.KNOCKBACK_RESISTANCE, MOD_KB, 0.2, EntityAttributeModifier.Operation.ADD_VALUE);
         setModifier(player, EntityAttributes.STEP_HEIGHT, MOD_STEP, 2.4, EntityAttributeModifier.Operation.ADD_VALUE);
+        if (!hadHealthModifier && player.isAlive() && healthRatio > 0.0) {
+            float newMax = player.getMaxHealth();
+            player.setHealth((float) Math.max(1.0, Math.min(newMax, healthRatio * newMax)));
+        }
     }
 
     private void clearPassiveAttributes(ServerPlayerEntity player) {
+        EntityAttributeInstance healthAttr = player.getAttributeInstance(EntityAttributes.MAX_HEALTH);
+        boolean hadHealthModifier = healthAttr != null && healthAttr.getModifier(MOD_HEALTH) != null;
+        double healthRatio = hadHealthModifier && player.getMaxHealth() > 0.0f
+                ? Math.max(0.0, Math.min(1.0, player.getHealth() / player.getMaxHealth()))
+                : -1.0;
         removeModifier(player, EntityAttributes.MAX_HEALTH, MOD_HEALTH);
         removeModifier(player, EntityAttributes.KNOCKBACK_RESISTANCE, MOD_KB);
         removeModifier(player, EntityAttributes.STEP_HEIGHT, MOD_STEP);
         removeModifier(player, EntityAttributes.MOVEMENT_SPEED, MOD_SPRINT);
-        if (player.getHealth() > player.getMaxHealth()) player.setHealth(player.getMaxHealth());
+        if (hadHealthModifier && player.isAlive() && healthRatio > 0.0) {
+            float newMax = player.getMaxHealth();
+            player.setHealth((float) Math.max(1.0, Math.min(newMax, healthRatio * newMax)));
+        } else if (player.getHealth() > player.getMaxHealth()) {
+            player.setHealth(player.getMaxHealth());
+        }
     }
 
     private void applyOverdriveAttributes(ServerPlayerEntity player) {

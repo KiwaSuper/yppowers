@@ -90,7 +90,7 @@ public final class RitualSystem {
         MinecraftServer server = player.getEntityWorld().getServer();
         if (!PlayerDataStore.get(server).hasPower(player, powerId)) return 0;
         RitualStore store = RitualStore.get(server);
-        if (store.isRitualComplete(player.getUuid(), powerId)) return goal;
+        if (store.isAwakeningUnlocked(player.getUuid(), powerId)) return goal;
 
         int next = store.addCounter(player.getUuid(), counterKey, delta);
         if (next >= goal) {
@@ -113,9 +113,10 @@ public final class RitualSystem {
 
     public static void beginFireGodTrial(ServerPlayerEntity player) {
         if (player == null || player.getEntityWorld().getServer() == null) return;
+        if (!YPConfig.get().rituals.enabled) return;
         MinecraftServer server = player.getEntityWorld().getServer();
         if (!PlayerDataStore.get(server).hasPower(player, PowerId.FIRE_GOD)) return;
-        if (isComplete(server, player.getUuid(), PowerId.FIRE_GOD)) return;
+        if (isAwakeningUnlocked(server, player.getUuid(), PowerId.FIRE_GOD)) return;
         int windowTicks = YPConfig.get().rituals.fireGodPotionTrialSeconds * 20;
         FIRE_TRIALS.put(player.getUuid(), new FireTrial(windowTicks, 0));
         RitualStore.get(server).setCounter(player.getUuid(), "fire_god_lava_sec", 0);
@@ -141,9 +142,10 @@ public final class RitualSystem {
 
     public static void recordDivinityWardenHold(ServerPlayerEntity player, WardenEntity warden) {
         if (player == null || warden == null || player.getEntityWorld().getServer() == null) return;
+        if (!YPConfig.get().rituals.enabled) return;
         MinecraftServer server = player.getEntityWorld().getServer();
         if (!PlayerDataStore.get(server).hasPower(player, PowerId.DIVINITY)) return;
-        if (isComplete(server, player.getUuid(), PowerId.DIVINITY)) return;
+        if (isAwakeningUnlocked(server, player.getUuid(), PowerId.DIVINITY)) return;
         RitualStore store = RitualStore.get(server);
         int goalTicks = YPConfig.get().rituals.divinityWardenHoldSeconds * 20;
         int baseTicks = DIVINITY_WARDEN_TICKS.computeIfAbsent(player.getUuid(),
@@ -161,8 +163,10 @@ public final class RitualSystem {
 
     public static void onSpiritFormUnlocked(ServerPlayerEntity player, int totalUnlocked) {
         if (player == null || player.getEntityWorld().getServer() == null) return;
+        if (!YPConfig.get().rituals.enabled) return;
         MinecraftServer server = player.getEntityWorld().getServer();
         if (!PlayerDataStore.get(server).hasPower(player, PowerId.SPIRIT_CHANNELER)) return;
+        if (isAwakeningUnlocked(server, player.getUuid(), PowerId.SPIRIT_CHANNELER)) return;
         RitualStore.get(server).setCounter(player.getUuid(), "spirit_forms", totalUnlocked);
         if (totalUnlocked >= YPConfig.get().rituals.spiritChannelerAllFormsGoal) {
             complete(player, PowerId.SPIRIT_CHANNELER);
@@ -243,7 +247,7 @@ public final class RitualSystem {
         if (killer == null || killer == victim) return;
         if (killer.getUuid().equals(victimSummonOwner)) return; // block own-summon farming
         PowerId powerId = PlayerDataStore.get(server).getPowerId(killer.getUuid());
-        if (powerId == null || isComplete(server, killer.getUuid(), powerId)) return;
+        if (powerId == null || isAwakeningUnlocked(server, killer.getUuid(), powerId)) return;
 
         switch (powerId) {
             case GOAT -> {
@@ -335,7 +339,11 @@ public final class RitualSystem {
     public static String progressSummary(MinecraftServer server, UUID playerId, PowerId powerId) {
         if (server == null || playerId == null || powerId == null) return "No power assigned";
         RitualStore store = RitualStore.get(server);
-        if (store.isRitualComplete(playerId, powerId)) return "Complete (Awakening Unlocked)";
+        if (isAwakeningUnlocked(store, playerId, powerId)) {
+            if (!YPConfig.get().rituals.enabled) return "Awakening Unlocked (rituals disabled)";
+            return TestModeSystem.isEnabled(playerId) ? "Complete (Test Mode)"
+                    : (store.isRitualComplete(playerId, powerId) ? "Complete (Awakening Unlocked)" : "Awakening Unlocked (Grimoire)");
+        }
         RitualConfig cfg = YPConfig.get().rituals;
         return switch (powerId) {
             case DIVINITY -> "Block a Warden in Dome: " + store.getCounter(playerId, "divinity_warden_sec") + "/" + cfg.divinityWardenHoldSeconds + "s";
@@ -359,9 +367,16 @@ public final class RitualSystem {
     }
 
     public static void onDisconnect(UUID playerId) {
+        onDisconnect(null, playerId);
+    }
+
+    public static void onDisconnect(MinecraftServer server, UUID playerId) {
         if (playerId == null) return;
         FIRE_TRIALS.remove(playerId);
         DIVINITY_WARDEN_TICKS.remove(playerId);
+        if (server != null) {
+            RitualStore.get(server).setCounter(playerId, "fire_god_lava_sec", 0);
+        }
     }
 
     public static void clearRuntimeState() {

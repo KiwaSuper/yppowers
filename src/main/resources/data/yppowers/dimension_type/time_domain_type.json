@@ -20,8 +20,8 @@
     "minecraft:gameplay/water_evaporates": false,
     "minecraft:gameplay/fast_lava": false,
     "minecraft:gameplay/bed_rule": {
-      "can_sleep": "always",
-      "can_set_spawn": "always"
+      "can_sleep": "never",
+      "can_set_spawn": "never"
     },
     "minecraft:gameplay/respawn_anchor_works": false,
     "minecraft:gameplay/piglins_zombify": false,

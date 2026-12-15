@@ -28,11 +28,11 @@ public final class PowerGuideData {
 
     static {
         put(PowerId.DIVINITY, "Defensive zone control & team support",
-                List.of("Reflects 25% damage (40% Awakened); stores dome damage (up to 14-18 HP) for burst.", "Soulbound Unbreakable shield; Awakened dome +2 radius."),
+                List.of("Reflects 30% damage (40% Awakened); stores dome damage (up to 14-18 HP) for burst.", "Soulbound Unbreakable shield; Awakened dome +2 radius."),
                 List.of(AbilityEntry.key(AbilitySlot.PRIMARY, "Barrier Dome", "Repels enemies/projectiles, heals allies, and releases stored damage on end.")));
 
         put(PowerId.GOAT, "High-speed mobility, burst Overdrive & Ram Awakening",
-                List.of("+3 hearts, 3-block Step Height, Jump Boost, gap-sprint leap, fall protection.", "Ramping sprint speed up to 5.0x with yellow wake; -10% melee dmg."),
+                List.of("+5 hearts, 3-block Step Height, Jump Boost, gap-sprint leap, fall protection.", "Ramping sprint speed up to 5.0x with yellow wake; -10% melee dmg."),
                 List.of(
                         AbilityEntry.key(AbilitySlot.PRIMARY, "Overdrive", "Speed/jump/damage boost; defers mitigated damage into capped Debt."),
                         AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Toggle Passives", "Free persistent toggle for all GOAT passive traits."),
@@ -52,14 +52,14 @@ public final class PowerGuideData {
                 List.of("Safe return tracking restores players cleanly on domain end, death, or reconnect."),
                 List.of(
                         AbilityEntry.key(AbilitySlot.PRIMARY, "Gateway", "Short-lived End Portal launching you 25-50 blocks forward safely."),
-                        AbilityEntry.key(AbilitySlot.SECONDARY, "Pocket Domain", "Pulls nearby players into your 45s boosted arena dimension."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY, "Pocket Domain", "Pulls nearby players into your 60s boosted arena dimension."),
                         AbilityEntry.key(AbilitySlot.ULTIMATE, "Random Portal", "Spawns a particle portal warping entrants to a random safe spot."),
                         AbilityEntry.key(AbilitySlot.AWAKENING, "Structure Warp", "Awakening: opens a menu to warp to major world structures.")));
 
         put(PowerId.PUNCH, "Destructive melee, shockwaves & Omni-Punch",
-                List.of("Bare-fist hits on the same target stack Momentum (+8% melee per stack, up to 6x)."),
+                List.of("Bare-fist hits on the same target stack Momentum (+8% melee per stack, up to 8 stacks for +64%)."),
                 List.of(
-                        AbilityEntry.key(AbilitySlot.PRIMARY, "Serious Punch", "3-way tunneling shockwave fan + stun + Strength II."),
+                        AbilityEntry.key(AbilitySlot.PRIMARY, "Serious Punch", "3-way tunneling shockwave fan + stun + Strength III."),
                         AbilityEntry.key(AbilitySlot.SECONDARY, "HELLDIVE", "Aerial crater slam with no fall damage."),
                         AbilityEntry.key(AbilitySlot.AWAKENING, "Omni-Punch", "Awakening (confirm F6): carves a massive corridor ahead with heavy damage.")));
 
@@ -110,7 +110,7 @@ public final class PowerGuideData {
                         AbilityEntry.key(AbilitySlot.SECONDARY, "Frost Guards", "Summons Polar Bear guards."),
                         AbilityEntry.key(AbilitySlot.SECONDARY_ALT, "Glacial Field Toggle", "Free toggle for Glacial Field passives & stances."),
                         AbilityEntry.key(AbilitySlot.ULTIMATE, "Ice Meteor", "Calls down a freezing meteor strike at your look point."),
-                        AbilityEntry.key(AbilitySlot.AWAKENING, "Heat Blast", "Dumps all Energy for a fiery blast; locks Ice abilities for 30s.")));
+                        AbilityEntry.key(AbilitySlot.AWAKENING, "Heat Blast", "Dumps all Energy for a fiery blast; locks Ice abilities for 60s.")));
 
         put(PowerId.THOR, "Storm mobility, lightning melee & Stormbreaker Call",
                 List.of("Permanent Speed II and complete lightning immunity (even during Grace).", "Soulbound Unbreakable enchanted Mace."),
@@ -133,7 +133,7 @@ public final class PowerGuideData {
                         AbilityEntry.key(AbilitySlot.PRIMARY, "Web Sling", "Free grapple pull toward aimed blocks; resets fall distance."),
                         AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Auto-MLG Toggle", "Free persistent toggle for automatic falling cobweb saves."),
                         AbilityEntry.key(AbilitySlot.SECONDARY, "Web Grenade", "Deploys a slowing/poisoning web cloud at look target."),
-                        AbilityEntry.key(AbilitySlot.SECONDARY_ALT, "Spider Dive", "Aerial lunge rebounding up to a 3-hit combo (H or Shift+H to chain)."),
+                        AbilityEntry.key(AbilitySlot.SECONDARY_ALT, "Spider Dive", "Aerial lunge rebounding up to a 4-hit combo (H or Shift+H to chain)."),
                         AbilityEntry.key(AbilitySlot.ULTIMATE, "Rage Mode", "Boosts speed, web pull, & melee (+30%); causes Heart Palpitations after.")));
 
         put(PowerId.SPIRIT_CHANNELER, "Unlockable spirit summons & shadow ultimate",

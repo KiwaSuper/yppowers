@@ -187,7 +187,8 @@ public final class EnergySystem extends PersistentState {
         for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
             EnergyState s = sys.state(player.getUuid());
             Power power = store.getPower(player);
-            boolean pauseRegen = power != null && power.pausesEnergyRegen(player);
+            boolean pauseRegen = (power != null && power.pausesEnergyRegen(player))
+                    || com.yppowers.artifact.GrimoireSystem.pausesEnergyRegen(player);
 
             double prev = s.energy;
             if (!pauseRegen) {
@@ -202,7 +203,7 @@ public final class EnergySystem extends PersistentState {
                 if (s.bleedDamageClock >= 20 && player.getEntityWorld() instanceof ServerWorld world) {
                     s.bleedDamageClock = 0;
                     float dmg = (float) Math.max(0.0, cfg.energy.bleedingDamagePerSecond);
-                    if (dmg > 0.0f) {
+                    if (dmg > 0.0f && player.isAlive() && !GraceSystem.isActive(server)) {
                         player.damage(world, world.getDamageSources().magic(), dmg);
                     }
                 }

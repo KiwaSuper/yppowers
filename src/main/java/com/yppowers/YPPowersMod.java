@@ -27,6 +27,7 @@ import com.yppowers.vfx.VfxParticles;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
@@ -81,7 +82,12 @@ public final class YPPowersMod implements ModInitializer {
     }
 
     private static void registerEvents() {
-        ServerLifecycleEvents.SERVER_STARTED.register(ArtifactSpawnSystem::serverStarted);
+        ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            CombatTagSystem.markServerStarted();
+            ArtifactSpawnSystem.serverStarted(server);
+        });
+
+        ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> SummonSystem.onEntityLoad(entity));
 
         UseItemCallback.EVENT.register((player, world, hand) -> {
             if (world.isClient() || !(player instanceof ServerPlayerEntity sp) || world.getServer() == null) {
@@ -161,8 +167,15 @@ public final class YPPowersMod implements ModInitializer {
             ServerPlayerEntity player = handler.getPlayer();
             AllianceSystem.get(server).rememberName(player.getUuid(), player.getName().getString());
             GlobalHealthSystem.apply(player);
+            FlightSystem.reconcileOnJoin(player);
             Power power = PlayerDataStore.get(server).getPower(player);
-            if (power != null) power.onJoin(player);
+            if (power != null) {
+                power.onJoin(player);
+                if (GrimoireSystem.isSkillsetActive(player)) {
+                    power.onGrimoireSuspend(player);
+                    FlightSystem.revokeAll(player);
+                }
+            }
             for (Power p : PowerRegistry.all()) p.onAnyPlayerJoin(player);
             FreezeSystem.syncVisualsTo(player);
             YPNetworking.syncPlayerFull(player);
@@ -173,9 +186,10 @@ public final class YPPowersMod implements ModInitializer {
             CombatTagSystem.onPlayerDisconnect(player);
             FreezeSystem.clearEntity(player.getUuid(), server);
             GrimoireSystem.onDisconnect(player);
-            RitualSystem.onDisconnect(player.getUuid());
+            RitualSystem.onDisconnect(server, player.getUuid());
             AwakeningSystem.onDisconnect(player.getUuid());
             TestModeSystem.onDisconnect(player.getUuid());
+            for (Power p : PowerRegistry.all()) p.onAnyPlayerDisconnect(player);
             Power power = PlayerDataStore.get(server).getPower(player);
             if (power != null) power.onDisconnect(player);
             FlightSystem.revokeAll(player);
@@ -189,7 +203,13 @@ public final class YPPowersMod implements ModInitializer {
                 newPlayer.setHealth(newPlayer.getMaxHealth());
             }
             Power power = PlayerDataStore.get(server).getPower(newPlayer);
-            if (power != null) power.onRespawn(newPlayer, oldPlayer);
+            if (power != null) {
+                power.onRespawn(newPlayer, oldPlayer);
+                if (GrimoireSystem.isSkillsetActive(newPlayer)) {
+                    power.onGrimoireSuspend(newPlayer);
+                    FlightSystem.revokeAll(newPlayer);
+                }
+            }
             for (Power p : PowerRegistry.all()) p.onAnyPlayerRespawn(newPlayer, oldPlayer);
             YPNetworking.syncPlayerFull(newPlayer);
         });
@@ -198,9 +218,10 @@ public final class YPPowersMod implements ModInitializer {
             MinecraftServer server = entity.getEntityWorld().getServer();
             if (server == null) return;
             RitualSystem.onEntityDeath(entity, damageSource);
+            FreezeSystem.clearEntity(entity.getUuid(), server);
             if (entity instanceof ServerPlayerEntity deadPlayer) {
                 CombatTagSystem.onPlayerDeath(deadPlayer);
-                FreezeSystem.clearEntity(deadPlayer.getUuid(), server);
+                AwakeningSystem.clearPendingConfirmation(deadPlayer.getUuid());
                 GrimoireSystem.stopBeam(deadPlayer);
                 EnergySystem.get(server).clearBleeding(deadPlayer.getUuid());
                 Power power = PlayerDataStore.get(server).getPower(deadPlayer);
@@ -227,11 +248,13 @@ public final class YPPowersMod implements ModInitializer {
         });
 
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            CombatTagSystem.markServerStopping();
+            CombatTagSystem.clearAll();
             for (Power power : PowerRegistry.all()) {
                 power.onServerStopping(server);
             }
             FlightSystem.shutdown(server);
-            TempBlockSystem.restoreAll(server);
+            TempBlockSystem.restoreAll(server, false);
         });
 
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {

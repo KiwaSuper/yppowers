@@ -14,15 +14,25 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class HungerManagerMixin {
     @Shadow private float exhaustion;
 
-    @Inject(method = "update", at = @At("HEAD"), cancellable = true)
-    private void yppowers$preventHungerDepletion(ServerPlayerEntity player, CallbackInfo ci) {
-        if (player == null || player.getEntityWorld().getServer() == null) return;
-        if (com.yppowers.system.GraceSystem.isActive(player.getEntityWorld().getServer())) return;
-        if (com.yppowers.artifact.GrimoireSystem.isSkillsetActive(player)) return;
-        Power power = PlayerDataStore.get(player.getEntityWorld().getServer()).getPower(player);
-        if (power != null && power.shouldPreventHungerDepletion(player)) {
+    @Inject(method = "update", at = @At("HEAD"))
+    private void yppowers$preventHungerDepletionHead(ServerPlayerEntity player, CallbackInfo ci) {
+        if (yppowers$shouldFreezeHunger(player)) {
             this.exhaustion = 0.0f;
-            ci.cancel();
         }
+    }
+
+    @Inject(method = "update", at = @At("TAIL"))
+    private void yppowers$preventHungerDepletionTail(ServerPlayerEntity player, CallbackInfo ci) {
+        if (yppowers$shouldFreezeHunger(player)) {
+            this.exhaustion = 0.0f;
+        }
+    }
+
+    private static boolean yppowers$shouldFreezeHunger(ServerPlayerEntity player) {
+        if (player == null || player.getEntityWorld().getServer() == null) return false;
+        if (com.yppowers.system.GraceSystem.isActive(player.getEntityWorld().getServer())) return false;
+        if (com.yppowers.artifact.GrimoireSystem.isSkillsetActive(player)) return false;
+        Power power = PlayerDataStore.get(player.getEntityWorld().getServer()).getPower(player);
+        return power != null && power.shouldPreventHungerDepletion(player);
     }
 }

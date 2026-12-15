@@ -19,6 +19,7 @@ import com.yppowers.system.SoulboundItemSystem;
 import com.yppowers.system.TempBlockSystem;
 import com.yppowers.system.TestModeSystem;
 import com.yppowers.system.VfxSystem;
+import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.component.DataComponentTypes;
@@ -35,6 +36,7 @@ import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.damage.DamageTypes;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
+import net.minecraft.entity.projectile.TridentEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.particle.ParticleTypes;
@@ -167,10 +169,12 @@ public final class PoseidonPower extends Power {
             player.sendMessage(Text.literal("Your Ocean Sink is already in progress.").formatted(Formatting.RED), true);
             return;
         }
-        int cooldown = CooldownSystem.get(world.getServer()).getRemaining(player.getUuid(), awakeningCooldownKey());
-        if (cooldown > 0) {
-            player.sendMessage(Text.literal("Ocean Sink recharging: " + ((cooldown + 19) / 20) + "s").formatted(Formatting.RED), true);
-            return;
+        if (!TestModeSystem.isEnabled(player.getUuid())) {
+            int cooldown = CooldownSystem.get(world.getServer()).getRemaining(player.getUuid(), awakeningCooldownKey());
+            if (cooldown > 0) {
+                player.sendMessage(Text.literal("Ocean Sink recharging: " + ((cooldown + 19) / 20) + "s").formatted(Formatting.RED), true);
+                return;
+            }
         }
         AwakeningSystem.requestDestructiveConfirmation(player, PowerId.POSEIDON, "POSEIDON_SINK",
                 "Poseidon Awakening (Ocean Sink) will strip loaded terrain toward sea level!");
@@ -330,7 +334,7 @@ public final class PoseidonPower extends Power {
                         || isProtected(task.world, pos)) {
                     continue;
                 }
-                if (task.world.setBlockState(pos, Blocks.AIR.getDefaultState(), 2)) {
+                if (task.world.setBlockState(pos, Blocks.AIR.getDefaultState(), Block.NOTIFY_ALL)) {
                     task.removedBlocks++;
                     task.lastWorkPos = pos;
                 }
@@ -507,12 +511,29 @@ public final class PoseidonPower extends Power {
         int r = (int) Math.ceil(YPConfig.get().powers.poseidon.tsunamiSearchRadius);
         BlockPos center = player.getBlockPos();
         int step = r > 16 ? 2 : 1;
-        for (int dx = -r; dx <= r; dx += step) {
-            for (int dz = -r; dz <= r; dz += step) {
-                for (int dy = -6; dy <= 6; dy += 2) {
-                    if (world.getBlockState(center.add(dx, dy, dz)).isOf(Blocks.WATER)) return true;
-                }
+        int centerY = center.getY();
+        BlockPos.Mutable pos = new BlockPos.Mutable();
+        for (int ring = 0; ring <= r; ring += step) {
+            if (ring == 0) {
+                if (hasWaterAtColumn(world, center.getX(), centerY, center.getZ(), pos)) return true;
+                continue;
             }
+            for (int dx = -ring; dx <= ring; dx += step) {
+                if (hasWaterAtColumn(world, center.getX() + dx, centerY, center.getZ() - ring, pos)) return true;
+                if (hasWaterAtColumn(world, center.getX() + dx, centerY, center.getZ() + ring, pos)) return true;
+            }
+            for (int dz = -ring + step; dz <= ring - step; dz += step) {
+                if (hasWaterAtColumn(world, center.getX() - ring, centerY, center.getZ() + dz, pos)) return true;
+                if (hasWaterAtColumn(world, center.getX() + ring, centerY, center.getZ() + dz, pos)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasWaterAtColumn(ServerWorld world, int x, int centerY, int z, BlockPos.Mutable pos) {
+        if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
+        for (int dy = -6; dy <= 6; dy += 2) {
+            if (world.getBlockState(pos.set(x, centerY + dy, z)).isOf(Blocks.WATER)) return true;
         }
         return false;
     }
@@ -525,6 +546,13 @@ public final class PoseidonPower extends Power {
     }
 
     private static ItemStack ensureTrident(ServerPlayerEntity player) {
+        ItemStack existing = SoulboundItemSystem.find(player, PowerId.POSEIDON, TRIDENT_TAG);
+        if (!existing.isEmpty()) {
+            applyTridentEnchants(player, existing, ItemMarkerUtil.hasFlag(existing, KEY_RIPTIDE));
+            if (player.currentScreenHandler != null) player.currentScreenHandler.sendContentUpdates();
+            return existing;
+        }
+        if (hasInFlightTrident(player)) return ItemStack.EMPTY;
         ItemStack stack = SoulboundItemSystem.ensureEquippedOrPresent(player, PowerId.POSEIDON, TRIDENT_TAG, () -> {
             ItemStack trident = new ItemStack(Items.TRIDENT);
             trident.set(DataComponentTypes.CUSTOM_NAME, Text.literal("Trident of Poseidon").formatted(Formatting.AQUA, Formatting.BOLD));
@@ -535,9 +563,26 @@ public final class PoseidonPower extends Power {
         });
         if (!stack.isEmpty()) {
             applyTridentEnchants(player, stack, ItemMarkerUtil.hasFlag(stack, KEY_RIPTIDE));
-            player.currentScreenHandler.sendContentUpdates();
+            if (player.currentScreenHandler != null) player.currentScreenHandler.sendContentUpdates();
         }
         return stack;
+    }
+
+    private static boolean hasInFlightTrident(ServerPlayerEntity player) {
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server == null) return false;
+        UUID playerId = player.getUuid();
+        for (ServerWorld world : server.getWorlds()) {
+            for (Entity entity : world.iterateEntities()) {
+                if (!(entity instanceof TridentEntity trident) || !trident.isAlive()) continue;
+                Entity owner = trident.getOwner();
+                if (owner == null || !playerId.equals(owner.getUuid())) continue;
+                if (SoulboundItemSystem.isSoulbound(trident.getWeaponStack(), PowerId.POSEIDON, TRIDENT_TAG)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static void applyTridentEnchants(ServerPlayerEntity player, ItemStack trident, boolean riptide) {
@@ -613,7 +658,11 @@ public final class PoseidonPower extends Power {
         if (server == null) return;
         ItemStack trident = ensureTrident(player);
         if (trident.isEmpty()) {
-            player.sendMessage(Text.literal("Inventory full — could not issue Trident of Poseidon.").formatted(Formatting.YELLOW), true);
+            if (hasInFlightTrident(player)) {
+                player.sendMessage(Text.literal("Trident of Poseidon is still in flight!").formatted(Formatting.YELLOW), true);
+            } else {
+                player.sendMessage(Text.literal("Inventory full — could not issue Trident of Poseidon.").formatted(Formatting.YELLOW), true);
+            }
             return;
         }
         boolean riptide = !ItemMarkerUtil.hasFlag(trident, KEY_RIPTIDE);

@@ -28,6 +28,7 @@ public final class PlayerDataStore extends PersistentState {
     private final Map<UUID, Map<PowerId, NbtCompound>> powerData = new HashMap<>();
     private boolean selfHelpEnabled = false;
     private final Set<UUID> selfHelpUsed = new HashSet<>();
+    private final Map<UUID, NbtCompound> soulboundRecovery = new HashMap<>();
 
     private static final Codec<PlayerDataStore> CODEC = Codec.PASSTHROUGH.xmap(
             dynamic -> {
@@ -69,6 +70,7 @@ public final class PlayerDataStore extends PersistentState {
 
     public void assignPower(ServerPlayerEntity player, PowerId newId) {
         UUID uuid = player.getUuid();
+        com.yppowers.progression.AwakeningSystem.clearPendingConfirmation(uuid);
         PowerId oldId = assignments.get(uuid);
         if (oldId != null) {
             Power oldPower = PowerRegistry.get(oldId);
@@ -81,7 +83,13 @@ public final class PlayerDataStore extends PersistentState {
         } else {
             assignments.put(uuid, newId);
             Power newPower = PowerRegistry.get(newId);
-            if (newPower != null) newPower.onAssign(player);
+            if (newPower != null) {
+                newPower.onAssign(player);
+                if (com.yppowers.artifact.GrimoireSystem.isSkillsetActive(player)) {
+                    newPower.onGrimoireSuspend(player);
+                    com.yppowers.system.FlightSystem.revokeAll(player);
+                }
+            }
         }
 
         markDirty();
@@ -137,6 +145,22 @@ public final class PlayerDataStore extends PersistentState {
         }
     }
 
+    public NbtCompound getSoulboundRecovery(UUID playerId) {
+        if (playerId == null) return new NbtCompound();
+        NbtCompound saved = soulboundRecovery.get(playerId);
+        return saved == null ? new NbtCompound() : saved.copy();
+    }
+
+    public void setSoulboundRecovery(UUID playerId, NbtCompound data) {
+        if (playerId == null) return;
+        if (data == null || data.isEmpty()) {
+            if (soulboundRecovery.remove(playerId) != null) markDirty();
+        } else {
+            soulboundRecovery.put(playerId, data.copy());
+            markDirty();
+        }
+    }
+
     public NbtCompound toNbt() {
         NbtCompound root = new NbtCompound();
 
@@ -161,6 +185,11 @@ public final class PlayerDataStore extends PersistentState {
         NbtCompound usedNbt = new NbtCompound();
         for (UUID u : selfHelpUsed) usedNbt.putBoolean(u.toString(), true);
         root.put("SelfHelpUsed", usedNbt);
+        NbtCompound recoveryNbt = new NbtCompound();
+        soulboundRecovery.forEach((uuid, data) -> {
+            if (!data.isEmpty()) recoveryNbt.put(uuid.toString(), data.copy());
+        });
+        root.put("SoulboundRecovery", recoveryNbt);
         return root;
     }
 
@@ -201,6 +230,14 @@ public final class PlayerDataStore extends PersistentState {
             if (usedNbt.getBoolean(key, false)) {
                 try { store.selfHelpUsed.add(UUID.fromString(key)); } catch (IllegalArgumentException ignored) {}
             }
+        }
+        NbtCompound recoveryNbt = root.getCompoundOrEmpty("SoulboundRecovery");
+        for (String key : recoveryNbt.getKeys()) {
+            try {
+                UUID uuid = UUID.fromString(key);
+                NbtCompound data = recoveryNbt.getCompoundOrEmpty(key);
+                if (!data.isEmpty()) store.soulboundRecovery.put(uuid, data.copy());
+            } catch (IllegalArgumentException ignored) {}
         }
         return store;
     }

@@ -37,7 +37,7 @@ public final class TeleportGambitStructureScreen extends Screen {
         super.init();
         int panelW = 320;
         int left = (this.width - panelW) / 2;
-        int top = Math.max(24, (this.height - 210) / 2);
+        int top = Math.max(20, (this.height - 210) / 2);
 
         int colW = 152;
         for (int i = 0; i < CHOICES.length; i++) {
@@ -55,11 +55,15 @@ public final class TeleportGambitStructureScreen extends Screen {
     }
 
     @Override
+    public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
+        context.fill(0, 0, this.width, this.height, 0x99060A14);
+    }
+
+    @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         int panelW = 340;
         int left = (this.width - panelW) / 2;
         int top = Math.max(20, (this.height - 210) / 2);
-        context.fill(0, 0, this.width, this.height, 0x99060A14);
         context.fill(left, top, left + panelW, top + 210, 0xDD101622);
         context.fill(left, top, left + panelW, top + 2, 0xFF49E6D8);
         super.render(context, mouseX, mouseY, delta);

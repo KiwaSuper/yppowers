@@ -63,8 +63,9 @@ public abstract class PlayerEntityMixin {
     private void yppowers$afterAttack(Entity target, CallbackInfo ci) {
         if (!(((Object) this) instanceof ServerPlayerEntity player)) return;
         boolean wasMelee = CombatUtil.isVanillaMeleeActive(player.getUuid());
+        boolean hitLanded = CombatUtil.didVanillaMeleeHitLand(player.getUuid());
         CombatUtil.endVanillaMelee();
-        if (!wasMelee) return;
+        if (!wasMelee || !hitLanded) return;
         MinecraftServer server = player.getEntityWorld().getServer();
         if (server == null || GraceSystem.isActive(server) || GrimoireSystem.isSkillsetActive(player)) return;
         Power power = PlayerDataStore.get(server).getPower(player);

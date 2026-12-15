@@ -88,10 +88,17 @@ public final class CooldownSystem extends PersistentState {
 
     public void set(UUID playerId, String key, int ticks, boolean persist) {
         if (playerId == null || key == null || key.isEmpty()) return;
-        Map<UUID, Map<String, CooldownEntry>> target = persist ? persistent : volatileMap;
         if (ticks <= 0) {
             clearKey(playerId, key);
             return;
+        }
+        Map<UUID, Map<String, CooldownEntry>> target = persist ? persistent : volatileMap;
+        Map<UUID, Map<String, CooldownEntry>> opposite = persist ? volatileMap : persistent;
+        Map<String, CooldownEntry> oppositeMap = opposite.get(playerId);
+        if (oppositeMap != null && oppositeMap.remove(key) != null) {
+            if (oppositeMap.isEmpty()) opposite.remove(playerId);
+            if (persist) markDirty();
+            else markDirty();
         }
         target.computeIfAbsent(playerId, ignored -> new HashMap<>()).put(key, new CooldownEntry(ticks, ticks));
         if (persist) markDirty();
@@ -138,7 +145,7 @@ public final class CooldownSystem extends PersistentState {
     public void tickAll(long currentServerTick) {
         boolean persistentChanged = decrementMap(persistent);
         decrementMap(volatileMap);
-        if (persistentChanged && currentServerTick - lastSaveTick >= 20L) {
+        if (persistentChanged) {
             lastSaveTick = currentServerTick;
             markDirty();
         }

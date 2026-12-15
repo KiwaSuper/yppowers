@@ -1,5 +1,6 @@
 package com.yppowers.power.bootssky;
 
+import com.yppowers.artifact.GrimoireSystem;
 import com.yppowers.config.PowerConfigs;
 import com.yppowers.config.YPConfig;
 import com.yppowers.core.AbilitySlot;
@@ -264,6 +265,10 @@ public final class BootsOfTheSkyPower extends Power {
         Iterator<Map.Entry<UUID, RaigoStrike>> it = activeRaigos.entrySet().iterator();
         while (it.hasNext()) {
             RaigoStrike r = it.next().getValue();
+            if (!isRaigoOwnerValid(server, r.ownerId)) {
+                it.remove();
+                continue;
+            }
             r.tick++;
             double progress = (double) r.tick / Math.max(1, r.chargeTicks);
             Vec3d orbPos = r.target.add(0, 4.0 + progress * 14.0, 0);
@@ -283,7 +288,15 @@ public final class BootsOfTheSkyPower extends Power {
         }
     }
 
+    private boolean isRaigoOwnerValid(MinecraftServer server, UUID ownerId) {
+        ServerPlayerEntity owner = server.getPlayerManager().getPlayer(ownerId);
+        return owner != null && owner.isAlive() && !owner.isSpectator()
+                && PlayerDataStore.get(server).getPowerId(ownerId) == PowerId.BOOTS_SKY
+                && !GrimoireSystem.isSkillsetActive(owner);
+    }
+
     private void detonateRaigo(MinecraftServer server, RaigoStrike r) {
+        if (!isRaigoOwnerValid(server, r.ownerId)) return;
         ServerPlayerEntity owner = server.getPlayerManager().getPlayer(r.ownerId);
         VfxSystem.flash(r.world, r.target.add(0, 1.0, 0));
         VfxSystem.lightPillar(r.world, ParticleTypes.ELECTRIC_SPARK, r.target, 22.0, 32);
@@ -301,7 +314,7 @@ public final class BootsOfTheSkyPower extends Power {
             }
         }
 
-        if (owner != null && owner.isAlive()) {
+        if (owner != null) {
             Box area = Box.of(r.target, r.radius * 2.0, r.radius * 2.0, r.radius * 2.0);
             for (LivingEntity target : r.world.getEntitiesByClass(LivingEntity.class, area,
                     e -> CombatUtil.canHarm(owner, e))) {
@@ -333,7 +346,8 @@ public final class BootsOfTheSkyPower extends Power {
                 stopFlight(player, false, "Flight: OFF");
                 return;
             }
-            if (player.getAbilities().flying && !com.yppowers.system.TestModeSystem.isEnabled(player.getUuid())) {
+            if (player.getAbilities().flying && !player.isCreative() && !player.isSpectator()
+                    && !com.yppowers.system.TestModeSystem.isEnabled(player.getUuid())) {
                 f.chargeTicks = Math.max(0, f.chargeTicks - 1);
                 f.upkeepClock++;
                 if (f.upkeepClock >= 20) {
@@ -366,6 +380,11 @@ public final class BootsOfTheSkyPower extends Power {
     }
 
     @Override
+    public boolean isDamageImmune(ServerPlayerEntity player, DamageSource source) {
+        return source.isOf(DamageTypes.FLY_INTO_WALL) && player.isGliding() && isWearingMarkedBoots(player);
+    }
+
+    @Override
     public void onServerStopped(MinecraftServer server) {
         flights.clear();
         activeRaigos.clear();
@@ -389,17 +408,20 @@ public final class BootsOfTheSkyPower extends Power {
     @Override
     public void onDisconnect(ServerPlayerEntity player) {
         stopFlight(player, false, null);
+        activeRaigos.remove(player.getUuid());
     }
 
     @Override
     public void onDeath(ServerPlayerEntity player) {
         stopFlight(player, false, null);
+        activeRaigos.remove(player.getUuid());
     }
 
     @Override
     public void onRemove(ServerPlayerEntity player) {
         stopFlight(player, false, null);
         flights.remove(player.getUuid());
+        activeRaigos.remove(player.getUuid());
     }
 
     @Override
@@ -449,9 +471,12 @@ public final class BootsOfTheSkyPower extends Power {
         if (boots.isEmpty()) return;
         boots.set(DataComponentTypes.UNBREAKABLE, Unit.INSTANCE);
         var reg = player.getRegistryManager().getOrThrow(RegistryKeys.ENCHANTMENT);
-        boots.set(DataComponentTypes.ENCHANTMENTS, ItemEnchantmentsComponent.DEFAULT);
-        if (featherFalling) {
-            EnchantmentHelper.apply(boots, builder -> builder.add(reg.getOrThrow(Enchantments.FEATHER_FALLING), 4));
-        }
+        var featherFallingEntry = reg.getOrThrow(Enchantments.FEATHER_FALLING);
+        EnchantmentHelper.apply(boots, builder -> {
+            builder.remove(entry -> entry.matchesKey(Enchantments.FEATHER_FALLING));
+            if (featherFalling) {
+                builder.add(featherFallingEntry, 4);
+            }
+        });
     }
 }

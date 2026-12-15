@@ -10,6 +10,7 @@ import com.yppowers.system.VfxSystem;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.entity.LivingEntity;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.nbt.NbtList;
@@ -25,6 +26,7 @@ import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.PersistentState;
 import net.minecraft.world.PersistentStateType;
@@ -113,7 +115,15 @@ public final class PortableChunkSystem extends PersistentState {
 
     public static boolean isForbiddenBlockId(String blockId) {
         if (blockId == null || blockId.isBlank()) return true;
-        return FORBIDDEN_BLOCK_IDS.contains(blockId);
+        if (FORBIDDEN_BLOCK_IDS.contains(blockId)) return true;
+        if (blockId.endsWith("_slab") || blockId.endsWith("_candle") || blockId.endsWith("_candle_cake")) {
+            return true;
+        }
+        return switch (blockId) {
+            case "minecraft:candle", "minecraft:candle_cake", "minecraft:cake",
+                 "minecraft:sea_pickle", "minecraft:turtle_egg", "minecraft:snow" -> true;
+            default -> false;
+        };
     }
 
     /** Pure block filter shared between capture and swap. */
@@ -142,14 +152,25 @@ public final class PortableChunkSystem extends PersistentState {
                 || block == Blocks.BUDDING_AMETHYST
                 || block == Blocks.WATER
                 || block == Blocks.LAVA
+                || block == Blocks.CAKE
+                || block == Blocks.SEA_PICKLE
+                || block == Blocks.TURTLE_EGG
+                || block == Blocks.SNOW
                 || block instanceof net.minecraft.block.BedBlock
                 || block instanceof net.minecraft.block.DoorBlock
                 || block instanceof net.minecraft.block.TallPlantBlock
                 || block instanceof net.minecraft.block.PistonBlock
-                || block instanceof net.minecraft.block.PistonHeadBlock;
+                || block instanceof net.minecraft.block.PistonHeadBlock
+                || block instanceof net.minecraft.block.SlabBlock
+                || block instanceof net.minecraft.block.AbstractCandleBlock
+                || block instanceof net.minecraft.block.CakeBlock
+                || block instanceof net.minecraft.block.SeaPickleBlock
+                || block instanceof net.minecraft.block.TurtleEggBlock
+                || block instanceof net.minecraft.block.SnowBlock;
     }
 
     public static boolean isCopyable(ServerWorld world, BlockPos pos, BlockState state) {
+        if (TempBlockSystem.isTracked(world, pos)) return false;
         if (state == null || state.isAir()) return false;
         if (!state.getFluidState().isEmpty()) return false; // Never capture water/lava (prevents Nether water)
         if (isForbiddenBlock(state.getBlock())) return false;
@@ -157,6 +178,13 @@ public final class PortableChunkSystem extends PersistentState {
         if (TempBlockSystem.isPlayerBreakBlocked(world, pos)) return false;
         if (TempBlockSystem.isProtectedBlock(world, pos, state)) return false;
         return TimeDomainManager.mayModifyBlock(world, pos);
+    }
+
+    private static boolean intersectsLivingEntity(ServerWorld world, BlockPos pos) {
+        Box box = new Box(pos.getX(), pos.getY(), pos.getZ(),
+                pos.getX() + 1.0, pos.getY() + 1.0, pos.getZ() + 1.0);
+        return !world.getEntitiesByClass(LivingEntity.class, box,
+                e -> e.isAlive() && !e.isSpectator()).isEmpty();
     }
 
     public static boolean canCaptureOrSwap(ServerPlayerEntity player) {
@@ -167,6 +195,8 @@ public final class PortableChunkSystem extends PersistentState {
         if (existing != null && !existing.blocks().isEmpty()) {
             for (StoredBlock sb : existing.blocks()) {
                 BlockPos target = origin.add(sb.dx(), sb.dy(), sb.dz());
+                if (TempBlockSystem.isTracked(world, target)) continue;
+                if (intersectsLivingEntity(world, target)) continue;
                 if (!TimeDomainManager.mayModifyBlock(world, target)) continue;
                 BlockState current = world.getBlockState(target);
                 if (!current.isAir() && !isCopyable(world, target, current)) continue;
@@ -269,6 +299,14 @@ public final class PortableChunkSystem extends PersistentState {
 
         for (StoredBlock sb : existing.blocks()) {
             BlockPos target = origin.add(sb.dx(), sb.dy(), sb.dz());
+            if (TempBlockSystem.isTracked(world, target)) {
+                nextStored.add(sb);
+                continue;
+            }
+            if (intersectsLivingEntity(world, target)) {
+                nextStored.add(sb);
+                continue;
+            }
             if (!TimeDomainManager.mayModifyBlock(world, target)) {
                 nextStored.add(sb);
                 continue;

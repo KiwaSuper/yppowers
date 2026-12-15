@@ -40,8 +40,39 @@ public final class SummonSystem {
     }
 
     private static final Map<UUID, TrackedSummon> ACTIVE = new HashMap<>();
+    private static final java.util.Set<UUID> PENDING_DISCARD = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private SummonSystem() {}
+
+    public static void onEntityLoad(Entity entity) {
+        if (!(entity instanceof MobEntity mob)) return;
+        if (mob.getEntityWorld().isClient()) return;
+        if (mob.getCommandTags().contains(ROGUE_TAG) || hasOwnerTag(mob)) {
+            if (!ACTIVE.containsKey(mob.getUuid())) {
+                PENDING_DISCARD.add(mob.getUuid());
+            }
+        }
+    }
+
+    public static void guardOrphan(MobEntity mob) {
+        if (mob == null || mob.getEntityWorld().isClient()) return;
+        UUID id = mob.getUuid();
+        boolean marked = PENDING_DISCARD.contains(id);
+        if (!marked && !hasOwnerTag(mob) && !mob.getCommandTags().contains(ROGUE_TAG)) return;
+        if (ACTIVE.containsKey(id)) {
+            PENDING_DISCARD.remove(id);
+            return;
+        }
+        PENDING_DISCARD.remove(id);
+        mob.discard();
+    }
+
+    private static boolean hasOwnerTag(Entity entity) {
+        for (String tag : entity.getCommandTags()) {
+            if (tag.startsWith(OWNER_TAG_PREFIX)) return true;
+        }
+        return false;
+    }
 
     public static void register(MobEntity mob, UUID ownerId, String category, int lifespanTicks, boolean rogue) {
         if (mob == null || ownerId == null) return;
@@ -173,7 +204,9 @@ public final class SummonSystem {
                 }
                 if (owner != null && owner.isAlive()) {
                     LivingEntity currentTarget = mob.getTarget();
-                    if (currentTarget != null && (!currentTarget.isAlive() || !CombatUtil.canHarm(owner, currentTarget))) {
+                    if (currentTarget != null && (!currentTarget.isAlive()
+                            || currentTarget.getEntityWorld() != mob.getEntityWorld()
+                            || !CombatUtil.canHarm(owner, currentTarget))) {
                         mob.setTarget(null);
                         currentTarget = null;
                     }
@@ -181,8 +214,10 @@ public final class SummonSystem {
                         LivingEntity next = CombatUtil.pickDefenseTarget(owner, 24.0);
                         if (next != null) mob.setTarget(next);
                     }
-                    // Teleport closer if far behind owner in same world
-                    if (mob.getEntityWorld() == owner.getEntityWorld() && mob.squaredDistanceTo(owner) > 36.0 * 36.0) {
+                    // Teleport closer if far behind owner in same world (never move frozen summons)
+                    if (mob.getEntityWorld() == owner.getEntityWorld()
+                            && mob.squaredDistanceTo(owner) > 36.0 * 36.0
+                            && !FreezeSystem.isFrozen(mob)) {
                         mob.refreshPositionAndAngles(owner.getX(), owner.getY(), owner.getZ(), mob.getYaw(), mob.getPitch());
                     }
                 }
@@ -201,5 +236,6 @@ public final class SummonSystem {
 
     public static void clearRuntimeState() {
         ACTIVE.clear();
+        PENDING_DISCARD.clear();
     }
 }

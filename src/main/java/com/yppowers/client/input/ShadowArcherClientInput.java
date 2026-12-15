@@ -24,11 +24,12 @@ public final class ShadowArcherClientInput {
 
     public static void tick(MinecraftClient client) {
         if (!ClientState.shadowArcherMorphed || client.player == null || client.world == null
+                || client.isPaused()
                 || ClientState.shadowArcherDisguiseEntityId < 0) return;
         tickWallClimb(client);
     }
 
-    public static void repairCrosshair(MinecraftClient client) {
+    public static void repairCrosshair(MinecraftClient client, float tickProgress) {
         if (!ClientState.shadowArcherMorphed || client.player == null || client.world == null
                 || ClientState.shadowArcherDisguiseEntityId < 0) return;
         HitResult current = client.crosshairTarget;
@@ -39,11 +40,11 @@ public final class ShadowArcherClientInput {
         double entityReach = player.getAttributeValue(EntityAttributes.ENTITY_INTERACTION_RANGE);
         double blockReach = player.getAttributeValue(EntityAttributes.BLOCK_INTERACTION_RANGE);
         double reach = Math.max(entityReach, blockReach);
-        Vec3d eye = player.getCameraPosVec(1.0f);
-        Vec3d look = player.getRotationVec(1.0f);
+        Vec3d eye = player.getCameraPosVec(tickProgress);
+        Vec3d look = player.getRotationVec(tickProgress);
         Vec3d end = eye.add(look.multiply(reach));
 
-        HitResult blockHit = player.raycast(blockReach, 1.0f, false);
+        HitResult blockHit = player.raycast(blockReach, tickProgress, false);
         double blockDist = blockHit.getType() == HitResult.Type.BLOCK ? blockHit.getPos().distanceTo(eye) : Double.MAX_VALUE;
 
         Entity best = null;
@@ -52,12 +53,22 @@ public final class ShadowArcherClientInput {
         Box search = player.getBoundingBox().stretch(look.multiply(reach)).expand(1.0);
         for (Entity cand : client.world.getOtherEntities(player, search,
                 e -> e.getId() != disguiseId && e.isAlive() && !e.isSpectator() && e.canHit())) {
-            Optional<Vec3d> point = cand.getBoundingBox().expand(cand.getTargetingMargin()).raycast(eye, end);
-            if (point.isEmpty()) continue;
-            double d = point.get().distanceTo(eye);
+            Box box = cand.getBoundingBox().expand(cand.getTargetingMargin());
+            Optional<Vec3d> point = box.raycast(eye, end);
+            Vec3d hitPos;
+            double d;
+            if (point.isPresent()) {
+                hitPos = point.get();
+                d = hitPos.distanceTo(eye);
+            } else if (box.contains(eye)) {
+                hitPos = eye;
+                d = 0.0;
+            } else {
+                continue;
+            }
             if (d < bestDist && d <= entityReach) {
                 best = cand;
-                bestPos = point.get();
+                bestPos = hitPos;
                 bestDist = d;
             }
         }

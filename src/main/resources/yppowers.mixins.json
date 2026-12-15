@@ -12,6 +12,7 @@
     "BundleItemMixin",
     "EndPortalBlockMixin",
     "EntityMovementMixin",
+    "FurnaceFuelSlotMixin",
     "GrimoireItemEntityMixin",
     "HopperBlockEntityMixin",
     "HungerManagerMixin",
@@ -24,6 +25,7 @@
     "ServerPlayerInteractionManagerMixin",
     "ServerPlayNetworkHandlerMixin",
     "ServerWorldMixin",
+    "ShulkerBoxSlotMixin",
     "SlotMixin",
     "ThorMaceItemMixin"
   ],

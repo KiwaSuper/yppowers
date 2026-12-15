@@ -16,7 +16,6 @@ import com.yppowers.system.CooldownSystem;
 import com.yppowers.system.GraceSystem;
 import com.yppowers.system.TempBlockSystem;
 import com.yppowers.system.VfxSystem;
-import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
@@ -174,6 +173,22 @@ public final class KitsunePower extends Power {
                     player.sendMessage(Text.literal("No targets afflicted with Foxfire!").formatted(Formatting.YELLOW), true);
                     yield false;
                 }
+                boolean anyLive = false;
+                Iterator<Map.Entry<UUID, FoxfireMark>> markIt = marks.entrySet().iterator();
+                while (markIt.hasNext()) {
+                    Map.Entry<UUID, FoxfireMark> entry = markIt.next();
+                    Entity e = entry.getValue().world.getEntity(entry.getKey());
+                    if (e instanceof LivingEntity living && living.isAlive() && CombatUtil.canHarm(player, living)) {
+                        anyLive = true;
+                    } else {
+                        markIt.remove();
+                    }
+                }
+                if (marks.isEmpty()) foxfire.remove(player.getUuid());
+                if (!anyLive) {
+                    player.sendMessage(Text.literal("No targets afflicted with Foxfire!").formatted(Formatting.YELLOW), true);
+                    yield false;
+                }
                 yield cds.checkReady(player, CD_DETONATE, "Foxfire Detonation");
             }
             case PRIMARY_ALT -> {
@@ -222,6 +237,8 @@ public final class KitsunePower extends Power {
     }
 
     private static boolean isTunnelable(ServerWorld world, net.minecraft.util.math.BlockPos p) {
+        if (!world.getWorldBorder().contains(p)) return false;
+        if (TempBlockSystem.isTracked(world, p)) return false;
         if (!TimeDomainManager.mayModifyBlock(world, p)) return false;
         var st = world.getBlockState(p);
         if (st.isAir() || !st.getFluidState().isEmpty() || TempBlockSystem.isProtectedBlock(world, p, st)) return false;
@@ -265,8 +282,7 @@ public final class KitsunePower extends Power {
             net.minecraft.util.math.BlockPos base = net.minecraft.util.math.BlockPos.ofFloored(player.getEntityPos().add(look.multiply(step)));
             for (int dy = 0; dy <= 1; dy++) {
                 net.minecraft.util.math.BlockPos p = base.up(dy);
-                if (isTunnelable(world, p)) {
-                    world.setBlockState(p, Blocks.AIR.getDefaultState(), 2);
+                if (isTunnelable(world, p) && world.breakBlock(p, false, player)) {
                     broken++;
                 }
             }
@@ -322,18 +338,24 @@ public final class KitsunePower extends Power {
     }
 
     private void endTransform(ServerPlayerEntity player, boolean notify) {
+        FoxForm form = transformed.remove(player.getUuid());
+        if (form == null) return;
         Entity carried = carriedEntities.remove(player.getUuid());
-        if (carried != null) {
+        if (carried != null && !carried.isRemoved()) {
             carried.setNoGravity(false);
         }
-        FoxForm form = transformed.remove(player.getUuid());
-        if (form != null && form.avatar != null && !form.avatar.isRemoved()) {
+        if (form.avatar != null && !form.avatar.isRemoved()) {
             form.avatar.discard();
         }
         com.yppowers.network.YPNetworking.sendMorphView(player, false, -1, 1.62f, 1.8f, "");
         EntityAttributeInstance speed = player.getAttributeInstance(EntityAttributes.MOVEMENT_SPEED);
         if (speed != null && speed.getModifier(MOD_FOX_SPEED) != null) speed.removeModifier(MOD_FOX_SPEED);
-        player.removeStatusEffect(StatusEffects.INVISIBILITY);
+        StatusEffectInstance invis = player.getStatusEffect(StatusEffects.INVISIBILITY);
+        if (invis != null && invis.getAmplifier() == 0
+                && !invis.isAmbient() && !invis.shouldShowParticles()
+                && invis.getDuration() <= Math.max(0, form.ticksRemaining) + 5) {
+            player.removeStatusEffect(StatusEffects.INVISIBILITY);
+        }
         if (notify) player.sendMessage(Text.literal("Returned to human form.").formatted(Formatting.GRAY), true);
     }
 
@@ -446,17 +468,21 @@ public final class KitsunePower extends Power {
             Box splash = living.getBoundingBox().expand(cfg.detonationRadius);
             for (LivingEntity splashTarget : entry.getValue().world.getEntitiesByClass(LivingEntity.class, splash,
                     x -> CombatUtil.canHarm(player, x))) {
+                if (splashTarget.getEntityPos().distanceTo(living.getEntityPos()) > cfg.detonationRadius) continue;
                 splashTarget.damage(entry.getValue().world, entry.getValue().world.getDamageSources().indirectMagic(player, player), (float) cfg.detonationDamage);
             }
             detonated++;
         }
-        CooldownSystem.get(world.getServer()).set(player.getUuid(), CD_DETONATE, cfg.detonationCooldownTicks);
+        if (detonated > 0) {
+            CooldownSystem.get(world.getServer()).set(player.getUuid(), CD_DETONATE, cfg.detonationCooldownTicks);
+        }
         player.sendMessage(Text.literal("Detonated Foxfire on " + detonated + " target(s)!").formatted(Formatting.AQUA), true);
     }
 
     @Override
     public ActionResult onUseItem(ServerPlayerEntity player, Hand hand) {
         if (hand != Hand.MAIN_HAND || !transformed.containsKey(player.getUuid())) return ActionResult.PASS;
+        if (player.isSpectator() || !player.canModifyBlocks()) return ActionResult.PASS;
         MinecraftServer server = player.getEntityWorld().getServer();
         if (server != null && GraceSystem.isActive(server)) return ActionResult.PASS;
         ItemStack stack = player.getMainHandStack();
@@ -483,18 +509,28 @@ public final class KitsunePower extends Power {
     @Override
     public void onPlayerTick(ServerPlayerEntity player) {
         UUID uuid = player.getUuid();
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (!player.isAlive() || player.isSpectator()) {
+            if (transformed.containsKey(uuid)) endTransform(player, false);
+            releaseCarried(uuid);
+            clearFoxfire(uuid);
+            return;
+        }
+        if (server != null && GraceSystem.isActive(server)) {
+            if (transformed.containsKey(uuid)) endTransform(player, true);
+            releaseCarried(uuid);
+            clearFoxfire(uuid);
+            return;
+        }
         FoxForm form = transformed.get(uuid);
         if (form != null) {
-            if (player.getEntityWorld().getServer() != null && GraceSystem.isActive(player.getEntityWorld().getServer())) {
-                endTransform(player, true);
-                return;
-            }
             form.ticksRemaining--;
             if (form.ticksRemaining <= 0
-                    || (form.avatar != null && form.avatar.getEntityWorld() != player.getEntityWorld())) {
+                    || (form.avatar != null && (form.avatar.getEntityWorld() != player.getEntityWorld()
+                            || form.avatar.isRemoved()))) {
                 endTransform(player, true);
                 return;
-            } else if (form.avatar != null && !form.avatar.isRemoved()) {
+            } else if (form.avatar != null) {
                 form.avatar.refreshPositionAndAngles(player.getX(), player.getY(), player.getZ(), player.getYaw(), player.getPitch());
                 form.avatar.setHeadYaw(player.getHeadYaw());
                 if (form.ticksRemaining % 4 == 0 && player.getEntityWorld() instanceof ServerWorld world) {
@@ -503,13 +539,23 @@ public final class KitsunePower extends Power {
             }
             Entity carried = carriedEntities.get(uuid);
             if (carried != null) {
-                if (carried.isRemoved() || !carried.isAlive() || carried.getEntityWorld() != player.getEntityWorld()) {
-                    carriedEntities.remove(uuid);
-                    carried.setNoGravity(false);
-                } else {
+                boolean invalid = carried.isRemoved() || !carried.isAlive()
+                        || carried.getEntityWorld() != player.getEntityWorld()
+                        || !(carried instanceof LivingEntity)
+                        || !CombatUtil.canHarm(player, carried);
+                if (!invalid) {
                     Vec3d holdPos = player.getEntityPos().add(0, 2.2, 0);
-                    carried.requestTeleport(holdPos.x, holdPos.y, holdPos.z);
-                    carried.fallDistance = 0.0f;
+                    Box movedBox = carried.getBoundingBox().offset(holdPos.subtract(carried.getEntityPos()));
+                    if (!player.getEntityWorld().isSpaceEmpty(carried, movedBox)) {
+                        invalid = true;
+                    } else {
+                        carried.requestTeleport(holdPos.x, holdPos.y, holdPos.z);
+                        carried.fallDistance = 0.0f;
+                    }
+                }
+                if (invalid) {
+                    carriedEntities.remove(uuid);
+                    if (!carried.isRemoved()) carried.setNoGravity(false);
                 }
             }
             if (form.pounceTicks > 0 && form.pounceTargetId != null && player.getEntityWorld() instanceof ServerWorld sw) {
@@ -554,19 +600,72 @@ public final class KitsunePower extends Power {
         }
     }
 
+    private void releaseCarried(UUID ownerId) {
+        Entity carried = carriedEntities.remove(ownerId);
+        if (carried != null && !carried.isRemoved()) {
+            carried.setNoGravity(false);
+        }
+    }
+
+    private void clearFoxfire(UUID ownerId) {
+        if (ownerId != null) foxfire.remove(ownerId);
+    }
+
+    private void releaseCarriedVictim(ServerPlayerEntity victim) {
+        UUID victimId = victim.getUuid();
+        Iterator<Map.Entry<UUID, Entity>> it = carriedEntities.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<UUID, Entity> entry = it.next();
+            Entity carried = entry.getValue();
+            if (carried == victim || (carried != null && carried.getUuid().equals(victimId))) {
+                it.remove();
+                victim.setNoGravity(false);
+            }
+        }
+    }
+
+    @Override
+    public void onAnyPlayerDisconnect(ServerPlayerEntity player) {
+        releaseCarriedVictim(player);
+        releaseCarried(player.getUuid());
+    }
+
+    @Override
+    public void onAnyPlayerJoin(ServerPlayerEntity player) {
+        UUID playerId = player.getUuid();
+        boolean carried = carriedEntities.containsValue(player);
+        if (!carried) {
+            for (Entity e : carriedEntities.values()) {
+                if (e != null && e.getUuid().equals(playerId)) {
+                    carried = true;
+                    break;
+                }
+            }
+        }
+        if (!carried && player.hasNoGravity()) {
+            player.setNoGravity(false);
+        }
+    }
+
     @Override
     public void onGrimoireSuspend(ServerPlayerEntity player) {
         endTransform(player, false);
+        releaseCarried(player.getUuid());
+        clearFoxfire(player.getUuid());
     }
 
     @Override
     public void onDisconnect(ServerPlayerEntity player) {
         endTransform(player, false);
+        releaseCarried(player.getUuid());
+        clearFoxfire(player.getUuid());
     }
 
     @Override
     public void onDeath(ServerPlayerEntity player) {
         endTransform(player, false);
+        releaseCarried(player.getUuid());
+        clearFoxfire(player.getUuid());
     }
 
     @Override
@@ -582,6 +681,7 @@ public final class KitsunePower extends Power {
         }
         transformed.clear();
         carriedEntities.clear();
+        foxfire.clear();
     }
 
     @Override
@@ -594,6 +694,7 @@ public final class KitsunePower extends Power {
     @Override
     public void onRemove(ServerPlayerEntity player) {
         endTransform(player, false);
-        foxfire.remove(player.getUuid());
+        releaseCarried(player.getUuid());
+        clearFoxfire(player.getUuid());
     }
 }

@@ -13,6 +13,7 @@ import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.minecraft.client.MinecraftClient;
 
 @Environment(EnvType.CLIENT)
 public final class YPPowersClient implements ClientModInitializer {
@@ -22,17 +23,18 @@ public final class YPPowersClient implements ClientModInitializer {
         ClientVfxSystem.registerParticles();
         YPClientNetworking.registerClientReceivers();
 
-        ThorMaceHook.setClientCanUsePredicate(() ->
-                ClientState.hasPower(PowerId.THOR)
-                        && !ClientState.hud.graceActive()
-                        && !ClientState.hud.grimoireSkillsetActive()
-                        && ClientState.hud.bleedingTicks() <= 0);
-
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
-            ClientState.reset();
-            ClientVfxSystem.reset();
-            TimeCloneSkinManager.clear();
+        ThorMaceHook.setClientCanUsePredicate(() -> {
+            MinecraftClient client = MinecraftClient.getInstance();
+            return ClientState.hasPower(PowerId.THOR)
+                    && !ClientState.hud.graceActive()
+                    && !ClientState.hud.grimoireSkillsetActive()
+                    && ClientState.hud.bleedingTicks() <= 0
+                    && (client == null || client.player == null
+                    || !ClientState.timeStoppedPlayerIds.contains(client.player.getId()));
         });
+
+        ClientPlayConnectionEvents.INIT.register((handler, client) -> resetClientState());
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> resetClientState());
 
         ClientTickEvents.START_CLIENT_TICK.register(ShadowArcherClientInput::tick);
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
@@ -40,5 +42,11 @@ public final class YPPowersClient implements ClientModInitializer {
             ClientState.tickClient();
             ClientVfxSystem.tick();
         });
+    }
+
+    private static void resetClientState() {
+        ClientState.reset();
+        ClientVfxSystem.reset();
+        TimeCloneSkinManager.clear();
     }
 }

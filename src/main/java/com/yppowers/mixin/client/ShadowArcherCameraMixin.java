@@ -16,6 +16,7 @@ public abstract class ShadowArcherCameraMixin {
     @Inject(method = "getStandingEyeHeight", at = @At("RETURN"), cancellable = true)
     private void yppowers$morphEyeHeight(CallbackInfoReturnable<Float> cir) {
         MinecraftClient client = MinecraftClient.getInstance();
+        if (client == null) return;
         if ((Object) this == client.player && ClientState.shadowArcherMorphed) {
             cir.setReturnValue(Math.max(0.45f, Math.min(2.6f, ClientState.shadowArcherMorphEyeHeight)));
         }

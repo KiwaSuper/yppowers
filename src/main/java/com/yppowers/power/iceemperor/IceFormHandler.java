@@ -20,13 +20,17 @@ import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.Identifier;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 /** Manages Ice Emperor's persistent form selection, attributes, Stealth visibility, and client sync. */
 final class IceFormHandler {
     private static final String NBT_FORM = "SelectedForm";
     private static final Identifier MOD_SPEED = Identifier.of(YPPowersMod.MOD_ID, "ice_form_speed");
     private static final Identifier MOD_HEALTH = Identifier.of(YPPowersMod.MOD_ID, "ice_form_health");
+    private final Set<UUID> activeSynced = new HashSet<>();
 
     IceForm getForm(ServerPlayerEntity player) {
         MinecraftServer server = player.getEntityWorld().getServer();
@@ -64,8 +68,29 @@ final class IceFormHandler {
         PlayerDataStore store = PlayerDataStore.get(server);
         store.getPowerNbt(player.getUuid(), PowerId.ICE_EMPEROR).putString(NBT_FORM, form.name());
         store.markDirty();
-        applyAttributes(player, form);
-        YPNetworking.broadcastIceEmperorForm(server, player, form.name(), true);
+        if (activeSynced.contains(player.getUuid())) {
+            applyAttributes(player, form);
+            YPNetworking.broadcastIceEmperorForm(server, player, form.name(), true);
+        }
+    }
+
+    void syncActive(ServerPlayerEntity player, boolean active) {
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server == null) return;
+        boolean wasActive = activeSynced.contains(player.getUuid());
+        if (wasActive == active) return;
+        if (active) activeSynced.add(player.getUuid());
+        else activeSynced.remove(player.getUuid());
+        YPNetworking.broadcastIceEmperorForm(server, player,
+                active ? getForm(player).name() : "", active);
+    }
+
+    boolean isActiveSynced(ServerPlayerEntity player) {
+        return activeSynced.contains(player.getUuid());
+    }
+
+    void clearSyncState() {
+        activeSynced.clear();
     }
 
     void applyAttributes(ServerPlayerEntity player, IceForm form) {
@@ -89,7 +114,9 @@ final class IceFormHandler {
 
     void tickForm(ServerPlayerEntity player, boolean powerEnabled) {
         PowerConfigs.IceEmperor cfg = YPConfig.get().powers.iceEmperor;
-        if (!cfg.formsEnabled || !powerEnabled) {
+        boolean active = cfg.formsEnabled && powerEnabled;
+        syncActive(player, active);
+        if (!active) {
             clearAttributes(player);
             return;
         }
@@ -100,7 +127,8 @@ final class IceFormHandler {
                 applyAttributes(player, form);
             }
             StatusEffectInstance res = player.getStatusEffect(StatusEffects.RESISTANCE);
-            if (res == null || (res.getAmplifier() == cfg.armouredResistanceAmplifier && res.getDuration() <= 10)) {
+            if (res == null || res.getAmplifier() < cfg.armouredResistanceAmplifier
+                    || (res.getAmplifier() == cfg.armouredResistanceAmplifier && res.getDuration() <= 10)) {
                 player.addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 40, cfg.armouredResistanceAmplifier, false, false));
             }
         } else if (form == IceForm.ASSASSIN) {
@@ -124,14 +152,30 @@ final class IceFormHandler {
             if (!detected) {
                 player.addStatusEffect(new StatusEffectInstance(StatusEffects.INVISIBILITY, cfg.stealthUpdateIntervalTicks + 15, 0, false, false));
             } else {
-                player.removeStatusEffect(StatusEffects.INVISIBILITY);
+                removeManagedInvisibility(player, cfg);
             }
+        }
+    }
+
+    private static boolean isManagedInvisibility(StatusEffectInstance instance, PowerConfigs.IceEmperor cfg) {
+        return instance != null
+                && instance.getAmplifier() == 0
+                && !instance.isAmbient()
+                && !instance.shouldShowParticles()
+                && instance.getDuration() <= cfg.stealthUpdateIntervalTicks + 15;
+    }
+
+    private static void removeManagedInvisibility(ServerPlayerEntity player, PowerConfigs.IceEmperor cfg) {
+        StatusEffectInstance invis = player.getStatusEffect(StatusEffects.INVISIBILITY);
+        if (isManagedInvisibility(invis, cfg)) {
+            player.removeStatusEffect(StatusEffects.INVISIBILITY);
         }
     }
 
     void clearAttributes(ServerPlayerEntity player) {
         removeMod(player, EntityAttributes.MOVEMENT_SPEED, MOD_SPEED);
         removeMod(player, EntityAttributes.MAX_HEALTH, MOD_HEALTH);
+        removeManagedInvisibility(player, YPConfig.get().powers.iceEmperor);
     }
 
     private static void setMod(ServerPlayerEntity p, RegistryEntry<EntityAttribute> attr, Identifier id, double val, EntityAttributeModifier.Operation op) {

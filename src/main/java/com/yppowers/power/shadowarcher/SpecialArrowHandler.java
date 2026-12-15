@@ -4,6 +4,7 @@ import com.yppowers.config.PowerConfigs;
 import com.yppowers.config.YPConfig;
 import com.yppowers.core.PlayerDataStore;
 import com.yppowers.core.PowerId;
+import com.yppowers.mixin.EntityVelocityAccessor;
 import com.yppowers.mixin.PersistentProjectileDamageAccessor;
 import com.yppowers.mixin.PersistentProjectilePierceInvoker;
 import com.yppowers.system.CombatUtil;
@@ -104,10 +105,13 @@ final class SpecialArrowHandler {
             return false;
         }
         Vec3d aPos = arrow.getEntityPos();
-        net.minecraft.util.math.BlockPos destBp = net.minecraft.util.math.BlockPos.ofFloored(aPos.x, aPos.y + 0.2, aPos.z);
-        if (!arrowWorld.getWorldBorder().contains(destBp)
-                || !arrowWorld.getBlockState(destBp).getCollisionShape(arrowWorld, destBp).isEmpty()
-                || !arrowWorld.getBlockState(destBp.up()).getCollisionShape(arrowWorld, destBp.up()).isEmpty()) {
+        double halfWidth = player.getWidth() / 2.0;
+        double height = player.getHeight();
+        Box destBox = new Box(
+                aPos.x - halfWidth, aPos.y, aPos.z - halfWidth,
+                aPos.x + halfWidth, aPos.y + height, aPos.z + halfWidth);
+        if (!arrowWorld.getWorldBorder().contains(destBox)
+                || !arrowWorld.isBlockSpaceEmpty(player, destBox)) {
             player.sendMessage(Text.literal("Arrow Swap destination is obstructed!").formatted(Formatting.RED), true);
             return false;
         }
@@ -119,10 +123,17 @@ final class SpecialArrowHandler {
         UUID arrowId = latestArrowId.get(player.getUuid());
         ServerWorld arrowWorld = latestArrowWorld.get(player.getUuid());
         Entity arrow = arrowWorld.getEntity(arrowId);
+        if (arrow == null) return false;
         Vec3d pPos = player.getEntityPos();
         Vec3d aPos = arrow.getEntityPos();
-        player.requestTeleport(aPos.x, aPos.y + 0.2, aPos.z);
-        arrow.refreshPositionAndAngles(pPos.x, pPos.y + 1.0, pPos.z, arrow.getYaw(), arrow.getPitch());
+        player.requestTeleport(aPos.x, aPos.y, aPos.z);
+        player.fallDistance = 0.0f;
+        player.setVelocity(Vec3d.ZERO);
+        ((EntityVelocityAccessor) player).invokeYppowersScheduleVelocityUpdate();
+        arrow.refreshPositionAndAngles(pPos.x, pPos.y, pPos.z, arrow.getYaw(), arrow.getPitch());
+        arrow.setVelocity(Vec3d.ZERO);
+        latestArrowId.remove(player.getUuid());
+        latestArrowWorld.remove(player.getUuid());
         VfxSystem.beam(arrowWorld, ParticleTypes.PORTAL, pPos.add(0, 1.0, 0), aPos, 18);
         VfxSystem.playSound(arrowWorld, aPos, SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.PLAYERS, 1.0f, 1.3f);
         return true;
@@ -228,11 +239,15 @@ final class SpecialArrowHandler {
 
     private static void spawnSplitChildren(ServerWorld world, ServerPlayerEntity shooter, PersistentProjectileEntity parent) {
         Vec3d vel = parent.getVelocity();
+        double parentDamage = ((PersistentProjectileDamageAccessor) parent).getYppowersDamage();
+        int parentFireTicks = parent.getFireTicks();
         double[] angles = {-10.0, 10.0};
         for (double deg : angles) {
             ArrowEntity child = new ArrowEntity(world, shooter, new ItemStack(Items.ARROW), null);
             child.setPosition(parent.getX(), parent.getY(), parent.getZ());
             child.setVelocity(vel.rotateY((float) Math.toRadians(deg)));
+            ((PersistentProjectileDamageAccessor) child).setYppowersDamage(parentDamage);
+            child.setFireTicks(parentFireTicks);
             child.addCommandTag(TAG_CHILD);
             child.pickupType = PersistentProjectileEntity.PickupPermission.CREATIVE_ONLY;
             world.spawnEntity(child);
@@ -307,9 +322,9 @@ final class SpecialArrowHandler {
                 }
                 Box area = Box.of(pos, 6.0, 6.0, 6.0);
                 for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, area, e -> CombatUtil.canHarm(owner, e))) {
-                    if (target.getEntityPos().distanceTo(pos) <= 3.0) {
-                        target.damage(world, world.getDamageSources().indirectMagic(projectile, owner), 7.0f);
-                    }
+                    if (target.getEntityPos().distanceTo(pos) > 3.0) continue;
+                    if (isLightningImmune(target, world)) continue;
+                    target.damage(world, world.getDamageSources().indirectMagic(projectile, owner), 7.0f);
                 }
                 projectile.discard();
                 return true;
@@ -338,7 +353,12 @@ final class SpecialArrowHandler {
             if (--rc.decayTicks <= 0) rIt.remove();
         }
 
+        if (com.yppowers.system.GraceSystem.isActive(server)) {
+            homingArrows.clear();
+            return;
+        }
         if (homingArrows.isEmpty()) return;
+        PlayerDataStore store = PlayerDataStore.get(server);
         Iterator<Map.Entry<UUID, ServerWorld>> hIt = homingArrows.entrySet().iterator();
         while (hIt.hasNext()) {
             Map.Entry<UUID, ServerWorld> entry = hIt.next();
@@ -347,16 +367,29 @@ final class SpecialArrowHandler {
                 hIt.remove();
                 continue;
             }
-            if (!(arrow.getOwner() instanceof ServerPlayerEntity owner)) continue;
+            if (!(arrow.getOwner() instanceof ServerPlayerEntity owner) || !owner.isAlive() || owner.isRemoved()
+                    || !store.hasPower(owner, PowerId.SHADOW_ARCHER)) {
+                hIt.remove();
+                continue;
+            }
             LivingEntity target = findNearestToArrow(entry.getValue(), arrow, owner, 35.0);
             if (target != null) {
                 Vec3d desired = target.getBoundingBox().getCenter().subtract(arrow.getEntityPos()).normalize();
                 double speed = Math.max(1.2, arrow.getVelocity().length());
                 Vec3d blended = arrow.getVelocity().normalize().multiply(0.75).add(desired.multiply(0.25)).normalize().multiply(speed);
                 arrow.setVelocity(blended);
+                ((EntityVelocityAccessor) arrow).invokeYppowersScheduleVelocityUpdate();
                 VfxSystem.burst(entry.getValue(), ParticleTypes.END_ROD, arrow.getEntityPos(), 1, 0.05, 0.0);
             }
         }
+    }
+
+    private static boolean isLightningImmune(LivingEntity target, ServerWorld world) {
+        if (!(target instanceof ServerPlayerEntity sp)) return false;
+        MinecraftServer server = world.getServer();
+        if (server == null || com.yppowers.system.GraceSystem.isActive(server)) return false;
+        var power = PlayerDataStore.get(server).getPower(sp);
+        return power != null && power.isLightningImmune(sp);
     }
 
     private static LivingEntity findNearestToArrow(ServerWorld world, Entity arrow, ServerPlayerEntity owner, double radius) {

@@ -24,6 +24,7 @@ final class DomainPlatformBuilder {
         var quartz = Blocks.QUARTZ_BLOCK.getDefaultState();
         var deepslateTiles = Blocks.DEEPSLATE_TILES.getDefaultState();
         var bedrock = Blocks.BEDROCK.getDefaultState();
+        var air = Blocks.AIR.getDefaultState();
         for (int dx = -ARENA_RADIUS; dx <= ARENA_RADIUS; dx++) {
             for (int dz = -ARENA_RADIUS; dz <= ARENA_RADIUS; dz++) {
                 int dSq = dx * dx + dz * dz;
@@ -42,6 +43,12 @@ final class DomainPlatformBuilder {
                             ? quartz : deepslateTiles;
                     if (domainWorld.getBlockState(floor) != desired) {
                         domainWorld.setBlockState(floor, desired, 2);
+                    }
+                    for (int y = 1; y <= 12; y++) {
+                        BlockPos interior = floor.up(y);
+                        if (!domainWorld.getBlockState(interior).isAir()) {
+                            domainWorld.setBlockState(interior, air, 3);
+                        }
                     }
                 }
                 BlockPos base = floor.down();

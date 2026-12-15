@@ -57,6 +57,13 @@ public final class FlightSystem {
         }
     }
 
+    public static void reconcileOnJoin(ServerPlayerEntity player) {
+        if (player == null) return;
+        if (!hasAnySource(player.getUuid())) {
+            disableSurvivalFlight(player);
+        }
+    }
+
     public static boolean hasAnySource(UUID playerId) {
         Set<Source> sources = ACTIVE_SOURCES.get(playerId);
         return sources != null && !sources.isEmpty();

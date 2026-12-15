@@ -28,15 +28,8 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
-
 @Mixin(LivingEntity.class)
 public abstract class LivingEntityMixin {
-    @Unique
-    private static final ThreadLocal<Deque<DamageSource>> YPPOWERS_SOURCE_STACK =
-            ThreadLocal.withInitial(ArrayDeque::new);
-
     @Unique
     private Power yppowers$getActivePower() {
         if (((Object) this) instanceof ServerPlayerEntity player && player.getEntityWorld().getServer() != null) {
@@ -51,26 +44,25 @@ public abstract class LivingEntityMixin {
         LivingEntity target = (LivingEntity) (Object) this;
         MinecraftServer server = world.getServer();
 
-        if (FreezeSystem.shouldResetHurtInvulnerability(target)) {
-            target.timeUntilRegen = 0;
-            target.hurtTime = 0;
-            target.maxHurtTime = 0;
-        }
-
         // Defensive elemental immunities cancel completely (no hurt flash, knockback, or aggro)
         if (target instanceof ServerPlayerEntity targetPlayer && server != null) {
             Power defenderPower = yppowers$getActivePower();
             if (defenderPower != null) {
+                boolean grace = GraceSystem.isActive(server);
                 boolean isLightning = source.isOf(DamageTypes.LIGHTNING_BOLT)
                         || source.isIn(DamageTypeTags.IS_LIGHTNING)
                         || source.getAttacker() instanceof LightningEntity
                         || source.getSource() instanceof LightningEntity;
-                if (isLightning && defenderPower.isLightningImmune(targetPlayer)) {
+                if (!grace && isLightning && defenderPower.isLightningImmune(targetPlayer)) {
                     cir.setReturnValue(false);
                     return;
                 }
-                if (!GraceSystem.isActive(server) && defenderPower.isFireImmune(targetPlayer)
+                if (!grace && defenderPower.isFireImmune(targetPlayer)
                         && source.isIn(DamageTypeTags.IS_FIRE)) {
+                    cir.setReturnValue(false);
+                    return;
+                }
+                if (defenderPower.isDamageImmune(targetPlayer, source)) {
                     cir.setReturnValue(false);
                     return;
                 }
@@ -110,30 +102,33 @@ public abstract class LivingEntityMixin {
             }
         }
 
-        YPPOWERS_SOURCE_STACK.get().push(source);
+        if (FreezeSystem.shouldResetHurtInvulnerability(target)) {
+            target.timeUntilRegen = 0;
+            target.hurtTime = 0;
+            target.maxHurtTime = 0;
+        }
     }
 
     @Inject(method = "damage", at = @At("RETURN"))
     private void yppowers$postDamage(ServerWorld world, DamageSource source, float amount, CallbackInfoReturnable<Boolean> cir) {
-        Deque<DamageSource> stack = YPPOWERS_SOURCE_STACK.get();
-        if (!stack.isEmpty()) stack.pop();
-        if (Boolean.TRUE.equals(cir.getReturnValue()) && ((Object) this) instanceof ServerPlayerEntity victim) {
-            ServerPlayerEntity attacker = CombatTagSystem.resolvePlayerAttacker(world.getServer(), source);
-            if (attacker != null && attacker != victim) {
+        if (!Boolean.TRUE.equals(cir.getReturnValue())) return;
+        ServerPlayerEntity attacker = CombatTagSystem.resolvePlayerAttacker(world.getServer(), source);
+        if (attacker != null) {
+            if (CombatUtil.isVanillaMeleeActive(attacker.getUuid())) {
+                CombatUtil.markVanillaMeleeHitLanded(attacker.getUuid());
+            }
+            if (((Object) this) instanceof ServerPlayerEntity victim && attacker != victim) {
                 CombatTagSystem.tagPvp(attacker, victim);
             }
         }
     }
 
     @ModifyVariable(method = "damage", at = @At("HEAD"), argsOnly = true)
-    private float yppowers$modifyDamage(float amount) {
+    private float yppowers$modifyDamage(float amount, ServerWorld world, DamageSource source) {
         LivingEntity target = (LivingEntity) (Object) this;
-        if (target.getEntityWorld().isClient()) return amount;
-        Deque<DamageSource> stack = YPPOWERS_SOURCE_STACK.get();
-        DamageSource source = stack.peek();
-        if (source == null) return amount;
+        if (target.getEntityWorld().isClient() || source == null) return amount;
 
-        MinecraftServer server = target.getEntityWorld().getServer();
+        MinecraftServer server = world == null ? null : world.getServer();
         if (server == null || GraceSystem.isActive(server)) {
             return Math.max(0.0f, amount);
         }

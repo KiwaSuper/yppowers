@@ -2,6 +2,7 @@ package com.yppowers.power.iceemperor;
 
 import com.yppowers.config.PowerConfigs;
 import com.yppowers.config.YPConfig;
+import net.minecraft.util.math.Direction;
 import com.yppowers.core.AbilitySlot;
 import com.yppowers.core.AbilitySpec;
 import com.yppowers.core.PlayerDataStore;
@@ -194,14 +195,22 @@ public final class IceEmperorPower extends Power {
     private void toggleKit(ServerPlayerEntity player) {
         boolean next = !isKitEnabled(player);
         setKitEnabled(player, next);
-        if (next) formHandler.applyAttributes(player, formHandler.getForm(player));
+        boolean active = isFormActive(player);
+        if (active) formHandler.applyAttributes(player, formHandler.getForm(player));
         else formHandler.clearAttributes(player);
-        if (player.getEntityWorld().getServer() != null) {
-            YPNetworking.broadcastIceEmperorForm(player.getEntityWorld().getServer(), player,
-                    next ? formHandler.getForm(player).name() : "", next);
-        }
+        formHandler.syncActive(player, active);
         player.sendMessage(Text.literal("Ice Emperor Glacial Field: " + (next ? "ON" : "OFF"))
                 .formatted(next ? Formatting.AQUA : Formatting.YELLOW), true);
+    }
+
+    private boolean isFormActive(ServerPlayerEntity player) {
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server == null) return false;
+        return YPConfig.get().powers.iceEmperor.formsEnabled
+                && isKitEnabled(player)
+                && player.isAlive() && !player.isSpectator()
+                && !com.yppowers.system.GraceSystem.isActive(server)
+                && !CooldownSystem.get(server).isOnCooldown(player.getUuid(), CD_HEAT_LOCKOUT);
     }
 
     private void castAbsoluteZero(ServerPlayerEntity player) {
@@ -217,14 +226,14 @@ public final class IceEmperorPower extends Power {
             // Temporary unbreakable packed-ice prison around target feet/torso (no Silk Touch dupe)
             BlockPos bp = target.getBlockPos();
             for (int dy = 0; dy <= 1; dy++) {
-                placeTempIce(world, bp.add(1, dy, 0), cfg.freezeDurationTicks, "ice_prison");
-                placeTempIce(world, bp.add(-1, dy, 0), cfg.freezeDurationTicks, "ice_prison");
-                placeTempIce(world, bp.add(0, dy, 1), cfg.freezeDurationTicks, "ice_prison");
-                placeTempIce(world, bp.add(0, dy, -1), cfg.freezeDurationTicks, "ice_prison");
+                placePrisonIce(world, bp.add(1, dy, 0), cfg.freezeDurationTicks);
+                placePrisonIce(world, bp.add(-1, dy, 0), cfg.freezeDurationTicks);
+                placePrisonIce(world, bp.add(0, dy, 1), cfg.freezeDurationTicks);
+                placePrisonIce(world, bp.add(0, dy, -1), cfg.freezeDurationTicks);
             }
         }
         CooldownSystem.get(world.getServer()).set(player.getUuid(), CD_ABS_ZERO, cfg.absoluteZeroCooldownTicks);
-        VfxSystem.shockwave(world, "frost", ParticleTypes.SNOWFLAKE, ParticleTypes.CLOUD, player.getEntityPos().add(0, 0.3, 0), 10.0, 40);
+        VfxSystem.shockwave(world, "frost", ParticleTypes.SNOWFLAKE, ParticleTypes.CLOUD, player.getEntityPos().add(0, 0.3, 0), rad, 40);
         VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.BLOCK_GLASS_BREAK, SoundCategory.PLAYERS, 1.3f, 0.6f);
         player.sendMessage(Text.literal("ABSOLUTE ZERO!").formatted(Formatting.AQUA, Formatting.BOLD), true);
     }
@@ -272,10 +281,13 @@ public final class IceEmperorPower extends Power {
         MinecraftServer server = world.getServer();
         PowerConfigs.IceEmperor cfg = YPConfig.get().powers.iceEmperor;
         int guardCap = Math.max(2, cfg.guardCount * 2);
-        if (SummonSystem.countActive(server, player.getUuid(), CAT_GUARD) >= guardCap) {
+        int currentGuards = SummonSystem.countActive(server, player.getUuid(), CAT_GUARD);
+        if (currentGuards >= guardCap) {
             player.sendMessage(Text.literal("Active Frost Guard cap reached (" + guardCap + ").").formatted(Formatting.YELLOW), true);
             return;
         }
+        int toSpawn = Math.min(cfg.guardCount, guardCap - currentGuards);
+        if (toSpawn <= 0) return;
         EnergySystem energy = EnergySystem.get(server);
         double cost = YPConfig.get().energy.defaultTertiaryCost;
         boolean testMode = com.yppowers.system.TestModeSystem.isEnabled(player.getUuid());
@@ -288,7 +300,7 @@ public final class IceEmperorPower extends Power {
             energy.trySpend(player, cost, "Frost Guards");
         }
 
-        for (int i = 0; i < cfg.guardCount; i++) {
+        for (int i = 0; i < toSpawn; i++) {
             PolarBearEntity bear = EntityType.POLAR_BEAR.create(world, SpawnReason.TRIGGERED);
             if (bear == null) continue;
             boolean rogue = lowEnergy && (world.random.nextDouble() * 100.0 < cfg.guardHostileChancePercent);
@@ -355,7 +367,16 @@ public final class IceEmperorPower extends Power {
     }
 
     @Override
+    public boolean isDamageImmune(ServerPlayerEntity player, DamageSource source) {
+        return source.isIn(DamageTypeTags.IS_FREEZING);
+    }
+
+    @Override
     public float modifyOutgoingDamage(ServerPlayerEntity attacker, Entity target, DamageSource source, float amount) {
+        MinecraftServer lockoutServer = attacker.getEntityWorld().getServer();
+        if (lockoutServer != null && CooldownSystem.get(lockoutServer).isOnCooldown(attacker.getUuid(), CD_HEAT_LOCKOUT)) {
+            return amount;
+        }
         PowerConfigs.IceEmperor cfg = YPConfig.get().powers.iceEmperor;
         float result = amount;
         if (isKitEnabled(attacker) && attacker.getEntityWorld() instanceof ServerWorld world) {
@@ -376,6 +397,11 @@ public final class IceEmperorPower extends Power {
 
     @Override
     public void onPlayerTick(ServerPlayerEntity player) {
+        if (!player.isAlive() || player.isSpectator()) {
+            formHandler.clearAttributes(player);
+            formHandler.syncActive(player, false);
+            return;
+        }
         player.setFrozenTicks(0);
         if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
         boolean lockedOrGrace = com.yppowers.system.GraceSystem.isActive(world.getServer())
@@ -398,7 +424,9 @@ public final class IceEmperorPower extends Power {
         // Sprint packed-ice trail (unbreakable temp block, no Silk Touch dupe)
         if (player.isSprinting() && player.isOnGround() && (formHandler.getForm(player) != IceForm.ASSASSIN || cfg.assassinIceTrailEnabled)) {
             BlockPos under = player.getBlockPos().down();
-            if (!world.getBlockState(under).isAir()) {
+            var underState = world.getBlockState(under);
+            if (underState.isFullCube(world, under) && underState.isSideSolidFullSquare(world, under, Direction.UP)
+                    && underState.getFluidState().isEmpty() && !underState.isAir()) {
                 placeTempIce(world, under, 80, "ice_trail");
             }
         }
@@ -439,20 +467,18 @@ public final class IceEmperorPower extends Power {
     @Override
     public void onAssign(ServerPlayerEntity player) {
         setKitEnabled(player, true);
-        formHandler.applyAttributes(player, formHandler.getForm(player));
-        if (player.getEntityWorld().getServer() != null) {
-            YPNetworking.broadcastIceEmperorForm(player.getEntityWorld().getServer(), player, formHandler.getForm(player).name(), true);
-        }
+        boolean active = isFormActive(player);
+        if (active) formHandler.applyAttributes(player, formHandler.getForm(player));
+        else formHandler.clearAttributes(player);
+        formHandler.syncActive(player, active);
     }
 
     @Override
     public void onJoin(ServerPlayerEntity player) {
-        boolean active = isKitEnabled(player);
+        boolean active = isFormActive(player);
         if (active) formHandler.applyAttributes(player, formHandler.getForm(player));
-        if (player.getEntityWorld().getServer() != null) {
-            YPNetworking.broadcastIceEmperorForm(player.getEntityWorld().getServer(), player,
-                    active ? formHandler.getForm(player).name() : "", active);
-        }
+        else formHandler.clearAttributes(player);
+        formHandler.syncActive(player, active);
     }
 
     @Override
@@ -462,7 +488,7 @@ public final class IceEmperorPower extends Power {
         PlayerDataStore store = PlayerDataStore.get(server);
         for (ServerPlayerEntity other : server.getPlayerManager().getPlayerList()) {
             if (store.hasPower(other, PowerId.ICE_EMPEROR)) {
-                boolean active = isKitEnabled(other);
+                boolean active = formHandler.isActiveSynced(other);
                 YPNetworking.sendIceEmperorForm(player, other.getUuid().toString(),
                         active ? formHandler.getForm(other).name() : "", active);
             }
@@ -471,12 +497,26 @@ public final class IceEmperorPower extends Power {
 
     @Override
     public void onRespawn(ServerPlayerEntity newPlayer, ServerPlayerEntity oldPlayer) {
-        if (isKitEnabled(newPlayer)) formHandler.applyAttributes(newPlayer, formHandler.getForm(newPlayer));
+        boolean active = isFormActive(newPlayer);
+        if (active) formHandler.applyAttributes(newPlayer, formHandler.getForm(newPlayer));
+        else formHandler.clearAttributes(newPlayer);
+        formHandler.syncActive(newPlayer, active);
+    }
+
+    @Override
+    public void onDisconnect(ServerPlayerEntity player) {
+        formHandler.clearAttributes(player);
+        formHandler.syncActive(player, false);
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server != null) {
+            YPNetworking.broadcastIceEmperorForm(server, player, "", false);
+        }
     }
 
     @Override
     public void onGrimoireSuspend(ServerPlayerEntity player) {
         formHandler.clearAttributes(player);
+        formHandler.syncActive(player, false);
         MinecraftServer server = player.getEntityWorld().getServer();
         if (server != null) {
             SummonSystem.discardCategory(server, player.getUuid(), CAT_GUARD);
@@ -486,17 +526,16 @@ public final class IceEmperorPower extends Power {
 
     @Override
     public void onGrimoireResume(ServerPlayerEntity player) {
-        boolean active = isKitEnabled(player);
+        boolean active = isFormActive(player);
         if (active) formHandler.applyAttributes(player, formHandler.getForm(player));
-        if (player.getEntityWorld().getServer() != null) {
-            YPNetworking.broadcastIceEmperorForm(player.getEntityWorld().getServer(), player,
-                    active ? formHandler.getForm(player).name() : "", active);
-        }
+        else formHandler.clearAttributes(player);
+        formHandler.syncActive(player, active);
     }
 
     @Override
     public void onRemove(ServerPlayerEntity player) {
         formHandler.clearAttributes(player);
+        formHandler.syncActive(player, false);
         MinecraftServer server = player.getEntityWorld().getServer();
         if (server != null) {
             SummonSystem.discardCategory(server, player.getUuid(), CAT_GUARD);
@@ -504,7 +543,32 @@ public final class IceEmperorPower extends Power {
         }
     }
 
+    @Override
+    public void onConfigReload(ServerPlayerEntity player) {
+        boolean active = isFormActive(player);
+        if (active) formHandler.applyAttributes(player, formHandler.getForm(player));
+        else formHandler.clearAttributes(player);
+        formHandler.syncActive(player, active);
+    }
+
+    @Override
+    public void onServerStopped(MinecraftServer server) {
+        formHandler.clearSyncState();
+    }
+
+    private static void placePrisonIce(ServerWorld world, BlockPos pos, int ticks) {
+        var state = world.getBlockState(pos);
+        if (state.isAir() || state.isReplaceable()) {
+            placeTempIce(world, pos, ticks, "ice_prison");
+        }
+    }
+
     private static void placeTempIce(ServerWorld world, BlockPos pos, int ticks, String tag) {
+        if (!world.getWorldBorder().contains(pos)) return;
+        if (!world.isChunkLoaded(pos)) return;
+        if (TempBlockSystem.isTracked(world, pos)) return;
+        var state = world.getBlockState(pos);
+        if (TempBlockSystem.isProtectedBlock(world, pos, state)) return;
         if (com.yppowers.power.timewarper.TimeDomainManager.mayModifyBlock(world, pos)) {
             TempBlockSystem.setTemporary(world, pos, Blocks.PACKED_ICE.getDefaultState(), ticks, tag, true, null);
         }

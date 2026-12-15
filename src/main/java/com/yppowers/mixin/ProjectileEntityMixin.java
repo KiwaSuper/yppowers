@@ -6,6 +6,7 @@ import com.yppowers.system.AllianceSystem;
 import com.yppowers.system.GraceSystem;
 import com.yppowers.system.SummonSystem;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.ProjectileDeflection;
 import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.entity.projectile.FishingBobberEntity;
 import net.minecraft.entity.projectile.ProjectileEntity;
@@ -21,14 +22,14 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.UUID;
 
 @Mixin(ProjectileEntity.class)
 public abstract class ProjectileEntityMixin {
-    @Inject(method = "onCollision", at = @At("HEAD"), cancellable = true)
-    private void yppowers$onCollision(HitResult hitResult, CallbackInfo ci) {
+    @Inject(method = "hitOrDeflect", at = @At("HEAD"), cancellable = true)
+    private void yppowers$hitOrDeflect(HitResult hitResult, CallbackInfoReturnable<ProjectileDeflection> cir) {
         ProjectileEntity projectile = (ProjectileEntity) (Object) this;
         if (projectile.getEntityWorld().isClient()) return;
 
@@ -40,13 +41,13 @@ public abstract class ProjectileEntityMixin {
             if (owner instanceof MobEntity shooter && target != null) {
                 if (yppowers$isFriendlyMinionShot(server, shooter, target)) {
                     yppowers$cancelProjectileHit(projectile);
-                    ci.cancel();
+                    cir.setReturnValue(ProjectileDeflection.NONE);
                     return;
                 }
                 if (target instanceof ServerPlayerEntity && server != null
                         && GraceSystem.isActive(server) && SummonSystem.getOwnerUuid(shooter) != null) {
                     yppowers$cancelProjectileHit(projectile);
-                    ci.cancel();
+                    cir.setReturnValue(ProjectileDeflection.NONE);
                     return;
                 }
             }
@@ -56,17 +57,17 @@ public abstract class ProjectileEntityMixin {
                     if (GraceSystem.isActive(server)) {
                         GraceSystem.notifyPvpBlocked(ownerPlayer);
                         yppowers$cancelProjectileHit(projectile);
-                        ci.cancel();
+                        cir.setReturnValue(ProjectileDeflection.NONE);
                         return;
                     }
                     if (AllianceSystem.get(server).isAlly(ownerPlayer, targetPlayer)) {
                         yppowers$cancelProjectileHit(projectile);
-                        ci.cancel();
+                        cir.setReturnValue(ProjectileDeflection.NONE);
                         return;
                     }
                 } else if (com.yppowers.system.CombatUtil.isFriendlyMinion(ownerPlayer, target)) {
                     yppowers$cancelProjectileHit(projectile);
-                    ci.cancel();
+                    cir.setReturnValue(ProjectileDeflection.NONE);
                     return;
                 }
             }
@@ -74,7 +75,7 @@ public abstract class ProjectileEntityMixin {
 
         for (Power power : PowerRegistry.all()) {
             if (power.onProjectileCollision(projectile, hitResult)) {
-                ci.cancel();
+                cir.setReturnValue(ProjectileDeflection.NONE);
                 return;
             }
         }

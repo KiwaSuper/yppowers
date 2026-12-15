@@ -1,7 +1,12 @@
 package com.yppowers.system;
 
+import net.minecraft.block.BedBlock;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.ChestBlock;
+import net.minecraft.block.DoorBlock;
+import net.minecraft.block.TallPlantBlock;
+import net.minecraft.block.TallSeagrassBlock;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
@@ -54,11 +59,15 @@ public final class TempBlockSystem {
 
         Entry existing = TRACKED.get(key);
         if (existing != null) {
+            if ("gambit_gateway".equals(existing.tag)) return false;
+            if (existing.unbreakableByPlayers && !unbreakableByPlayers) return false;
             // Preserve true original state and chain any existing onRestore callback.
             Runnable chained = existing.onRestore == null ? onRestore
                     : (onRestore == null ? existing.onRestore : () -> { existing.onRestore.run(); onRestore.run(); });
+            int mergedTicks = Math.max(existing.ticksRemaining, durationTicks);
+            boolean mergedUnbreakable = existing.unbreakableByPlayers || unbreakableByPlayers;
             world.setBlockState(immutable, tempState);
-            TRACKED.put(key, new Entry(existing.originalState, tempState, tag, durationTicks, unbreakableByPlayers, chained));
+            TRACKED.put(key, new Entry(existing.originalState, tempState, tag, mergedTicks, mergedUnbreakable, chained));
             return true;
         }
 
@@ -73,6 +82,11 @@ public final class TempBlockSystem {
     public static boolean isProtectedBlock(ServerWorld world, BlockPos pos, BlockState state) {
         if (state.getHardness(world, pos) < 0.0f) return true;
         if (state.hasBlockEntity()) return true;
+        if (state.getBlock() instanceof BedBlock || state.getBlock() instanceof DoorBlock
+                || state.getBlock() instanceof TallPlantBlock || state.getBlock() instanceof TallSeagrassBlock
+                || state.getBlock() instanceof ChestBlock) {
+            return true;
+        }
         return state.isOf(Blocks.BEDROCK)
                 || state.isOf(Blocks.BARRIER)
                 || state.isOf(Blocks.END_PORTAL)
@@ -82,6 +96,11 @@ public final class TempBlockSystem {
                 || state.isOf(Blocks.CHAIN_COMMAND_BLOCK)
                 || state.isOf(Blocks.REPEATING_COMMAND_BLOCK)
                 || state.isOf(Blocks.STRUCTURE_BLOCK);
+    }
+
+    public static boolean isTracked(ServerWorld world, BlockPos pos) {
+        if (world == null || pos == null) return false;
+        return TRACKED.containsKey(new BlockKey(world.getRegistryKey(), pos.toImmutable()));
     }
 
     public static boolean isPlayerBreakBlocked(ServerWorld world, BlockPos pos) {
@@ -97,7 +116,7 @@ public final class TempBlockSystem {
     public static void restoreNow(ServerWorld world, BlockPos pos) {
         BlockKey key = new BlockKey(world.getRegistryKey(), pos.toImmutable());
         Entry e = TRACKED.remove(key);
-        if (e != null) applyRestore(world, key.pos(), e);
+        if (e != null) applyRestore(world, key.pos(), e, true);
     }
 
     public static void serverTick(MinecraftServer server) {
@@ -115,29 +134,38 @@ public final class TempBlockSystem {
         }
         for (Map.Entry<BlockKey, Entry> pair : expired) {
             ServerWorld world = server.getWorld(pair.getKey().dimension());
-            if (world != null) applyRestore(world, pair.getKey().pos(), pair.getValue());
+            if (world != null) applyRestore(world, pair.getKey().pos(), pair.getValue(), true);
         }
     }
 
     /** Guaranteed rollback of all temporary blocks before the server saves and exits. */
     public static void restoreAll(MinecraftServer server) {
+        restoreAll(server, true);
+    }
+
+    public static void restoreAll(MinecraftServer server, boolean runCallbacks) {
         if (TRACKED.isEmpty()) return;
         Map<BlockKey, Entry> snapshot = new HashMap<>(TRACKED);
         TRACKED.clear();
         snapshot.forEach((key, entry) -> {
             ServerWorld world = server.getWorld(key.dimension());
-            if (world != null) applyRestore(world, key.pos(), entry);
+            if (world != null) applyRestore(world, key.pos(), entry, runCallbacks);
         });
     }
 
-    private static void applyRestore(ServerWorld world, BlockPos pos, Entry e) {
+    private static void applyRestore(ServerWorld world, BlockPos pos, Entry e, boolean runCallbacks) {
         BlockState current = world.getBlockState(pos);
         // Match by block type so aging blocks (e.g. FROSTED_ICE) still restore cleanly.
-        if (current.isOf(e.expectedTempState.getBlock()) || current.isAir()) {
+        boolean frostedMelted = e.expectedTempState.isOf(Blocks.FROSTED_ICE) && current.isOf(Blocks.WATER);
+        if (current.isOf(e.expectedTempState.getBlock()) || current.isAir() || frostedMelted) {
             world.setBlockState(pos, e.originalState);
         }
-        if (e.onRestore != null) {
-            e.onRestore.run();
+        if (runCallbacks && e.onRestore != null) {
+            try {
+                e.onRestore.run();
+            } catch (RuntimeException ex) {
+                com.yppowers.YPPowersMod.LOGGER.warn("TempBlock restore callback failed at {}: {}", pos, ex.getMessage());
+            }
         }
     }
 

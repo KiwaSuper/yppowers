@@ -300,6 +300,13 @@ public final class FalloutWarriorPower extends Power {
         Iterator<ToxicPool> it = pools.iterator();
         while (it.hasNext()) {
             ToxicPool pool = it.next();
+            ServerPlayerEntity owner = server.getPlayerManager().getPlayer(pool.ownerId);
+            if (owner == null || !owner.isAlive() || owner.isSpectator()
+                    || PlayerDataStore.get(server).getPowerId(pool.ownerId) != PowerId.FALLOUT_WARRIOR
+                    || com.yppowers.artifact.GrimoireSystem.isSkillsetActive(owner)) {
+                it.remove();
+                continue;
+            }
             pool.ticksRemaining--;
             if (pool.ticksRemaining <= 0) {
                 it.remove();
@@ -309,8 +316,6 @@ public final class FalloutWarriorPower extends Power {
                 VfxSystem.ring(pool.world, RAD_GREEN, pool.center.add(0, 0.2, 0), pool.radius, 28, 0.0);
             }
             if (pool.ticksRemaining % 20 == 0) {
-                ServerPlayerEntity owner = server.getPlayerManager().getPlayer(pool.ownerId);
-                if (owner == null) continue;
                 Box box = Box.of(pool.center, pool.radius * 2.0, 5.0, pool.radius * 2.0);
                 for (LivingEntity target : pool.world.getEntitiesByClass(LivingEntity.class, box,
                         e -> CombatUtil.canHarm(owner, e))) {
@@ -326,6 +331,7 @@ public final class FalloutWarriorPower extends Power {
 
     @Override
     public void onPlayerTick(ServerPlayerEntity player) {
+        if (!player.isAlive() || player.isSpectator()) return;
         MinecraftServer server = player.getEntityWorld().getServer();
         if (server == null || !(player.getEntityWorld() instanceof ServerWorld world)) return;
         if (com.yppowers.system.GraceSystem.isActive(server)) return;
@@ -353,7 +359,9 @@ public final class FalloutWarriorPower extends Power {
             for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, box,
                     e -> e.isAlive() && e.getEntityPos().distanceTo(player.getEntityPos()) <= cfg.auraRadius)) {
                 if (target instanceof ServerPlayerEntity sp && alliances.isAlly(player, sp)) {
-                    sp.heal((float) cfg.auraHealAmount);
+                    if (sp.isAlive() && !sp.isSpectator()) {
+                        sp.heal((float) cfg.auraHealAmount);
+                    }
                 } else if (CombatUtil.canHarm(player, target)) {
                     target.damage(world, world.getDamageSources().indirectMagic(player, player), (float) cfg.auraDamageAmount);
                     target.addStatusEffect(new StatusEffectInstance(StatusEffects.POISON, 40, 0));
@@ -362,8 +370,24 @@ public final class FalloutWarriorPower extends Power {
         }
     }
 
+    private void clearPoolsFor(UUID ownerId) {
+        if (ownerId == null || pools.isEmpty()) return;
+        pools.removeIf(pool -> ownerId.equals(pool.ownerId));
+    }
+
+    @Override
+    public void onDisconnect(ServerPlayerEntity player) {
+        clearPoolsFor(player.getUuid());
+    }
+
+    @Override
+    public void onDeath(ServerPlayerEntity player) {
+        clearPoolsFor(player.getUuid());
+    }
+
     @Override
     public void onRemove(ServerPlayerEntity player) {
+        clearPoolsFor(player.getUuid());
         MinecraftServer server = player.getEntityWorld().getServer();
         if (server != null) SummonSystem.discardCategory(server, player.getUuid(), CAT_SQUAD);
     }

@@ -3,6 +3,7 @@ package com.yppowers.power.thor;
 import com.yppowers.config.PowerConfigs;
 import com.yppowers.config.YPConfig;
 import com.yppowers.core.AbilitySpec;
+import com.yppowers.core.PlayerDataStore;
 import com.yppowers.core.Power;
 import com.yppowers.core.PowerId;
 import com.yppowers.item.ItemMarkerUtil;
@@ -11,6 +12,7 @@ import com.yppowers.progression.AwakeningSystem;
 import com.yppowers.system.CombatUtil;
 import com.yppowers.system.CooldownSystem;
 import com.yppowers.system.EnergySystem;
+import com.yppowers.system.GraceSystem;
 import com.yppowers.system.SoulboundItemSystem;
 import com.yppowers.system.TestModeSystem;
 import com.yppowers.system.VfxSystem;
@@ -72,7 +74,7 @@ public final class ThorPower extends Power {
         var cfg = YPConfig.get().awakenings;
         Box area = player.getBoundingBox().expand(24.0);
         List<LivingEntity> targets = world.getEntitiesByClass(LivingEntity.class, area, e -> CombatUtil.canHarm(player, e));
-        int strikes = Math.min(cfg.thorStormStrikes, Math.max(1, targets.size()));
+        int strikes = Math.max(1, cfg.thorStormStrikes);
 
         if (targets.isEmpty()) {
             for (int i = 0; i < 4; i++) {
@@ -82,8 +84,17 @@ public final class ThorPower extends Power {
         } else {
             for (int i = 0; i < strikes; i++) {
                 LivingEntity t = targets.get(i % targets.size());
+                if (!t.isAlive()) continue;
                 spawnCosmeticBolt(world, t.getX(), t.getY(), t.getZ());
-                t.damage(world, world.getDamageSources().indirectMagic(player, player), (float) cfg.thorStormDamage);
+                int savedRegen = t.timeUntilRegen;
+                t.timeUntilRegen = 0;
+                try {
+                    t.damage(world, world.getDamageSources().indirectMagic(player, player), (float) cfg.thorStormDamage);
+                } finally {
+                    if (t.isAlive()) {
+                        t.timeUntilRegen = Math.max(t.timeUntilRegen, savedRegen);
+                    }
+                }
                 VfxSystem.burst(world, ParticleTypes.ELECTRIC_SPARK, t.getEntityPos().add(0, 1.0, 0), 16, 0.5, 0.12);
             }
         }
@@ -198,6 +209,7 @@ public final class ThorPower extends Power {
         if (!(attacker.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
         MinecraftServer server = world.getServer();
         if (EnergySystem.get(server).isBleeding(attacker.getUuid())) return;
+        if (isLightningImmune(living, server)) return;
 
         long now = server.getTicks();
         Long prev = lastLightningHitTick.get(attacker.getUuid());
@@ -251,11 +263,22 @@ public final class ThorPower extends Power {
     }
 
     private static void ensureSpeed(ServerPlayerEntity player) {
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server != null && GraceSystem.isActive(server)) {
+            removeManagedSpeed(player);
+            return;
+        }
         StatusEffectInstance current = player.getStatusEffect(StatusEffects.SPEED);
         if (current == null || current.getAmplifier() < SPEED_AMPLIFIER) {
             player.addStatusEffect(new StatusEffectInstance(
                     StatusEffects.SPEED, StatusEffectInstance.INFINITE, SPEED_AMPLIFIER, false, false, true));
         }
+    }
+
+    private static boolean isLightningImmune(LivingEntity target, MinecraftServer server) {
+        if (!(target instanceof ServerPlayerEntity sp) || server == null || GraceSystem.isActive(server)) return false;
+        Power power = PlayerDataStore.get(server).getPower(sp);
+        return power != null && power.isLightningImmune(sp);
     }
 
     private static void removeManagedSpeed(ServerPlayerEntity player) {

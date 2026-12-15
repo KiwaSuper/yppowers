@@ -5,17 +5,18 @@ import com.yppowers.system.CombatUtil;
 import com.yppowers.system.GraceSystem;
 import com.yppowers.system.VfxSystem;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
-import net.minecraft.entity.projectile.WitherSkullEntity;
+import net.minecraft.entity.projectile.ExplosiveProjectileEntity;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
+import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.EntityHitResult;
-import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
@@ -24,9 +25,9 @@ import net.minecraft.world.World;
  * Clean custom Wither Skull projectile fired during Fire God's Wither Ascendance Awakening.
  * Respects alliances, Grace period, and attributed indirectMagic damage without terrain griefing.
  */
-public final class WitherAscendanceSkullEntity extends WitherSkullEntity {
+public final class WitherAscendanceSkullEntity extends ExplosiveProjectileEntity {
     public WitherAscendanceSkullEntity(World world, LivingEntity owner, Vec3d velocity) {
-        super(world, owner, velocity);
+        super(EntityType.WITHER_SKULL, owner, velocity, world);
     }
 
     @Override
@@ -37,7 +38,7 @@ public final class WitherAscendanceSkullEntity extends WitherSkullEntity {
             return;
         }
         Entity owner = this.getOwner();
-        if (!(owner instanceof ServerPlayerEntity sp) || !sp.isAlive()) {
+        if (!(owner instanceof ServerPlayerEntity sp) || !sp.isAlive() || sp.isSpectator()) {
             this.discard();
             return;
         }
@@ -56,21 +57,24 @@ public final class WitherAscendanceSkullEntity extends WitherSkullEntity {
     }
 
     @Override
-    protected void onCollision(HitResult hitResult) {
-        if (!(this.getEntityWorld() instanceof ServerWorld world)) {
-            super.onCollision(hitResult);
-            return;
-        }
-        if (hitResult.getType() == HitResult.Type.ENTITY) {
-            onEntityHit((EntityHitResult) hitResult);
-            return;
-        }
+    protected void onBlockHit(BlockHitResult blockHitResult) {
+        if (!(this.getEntityWorld() instanceof ServerWorld world)) return;
         if (world.getServer() == null || GraceSystem.isActive(world.getServer())
-                || !(this.getOwner() instanceof ServerPlayerEntity sp) || !sp.isAlive()) {
+                || !(this.getOwner() instanceof ServerPlayerEntity sp) || !sp.isAlive() || sp.isSpectator()) {
             this.discard();
             return;
         }
         detonate(world, sp, null);
+    }
+
+    @Override
+    protected boolean isBurning() {
+        return false;
+    }
+
+    @Override
+    public boolean shouldSave() {
+        return false;
     }
 
     private void detonate(ServerWorld world, ServerPlayerEntity sp, Entity directHit) {

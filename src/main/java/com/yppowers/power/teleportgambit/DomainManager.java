@@ -66,10 +66,16 @@ public final class DomainManager {
         }
 
         void teleport(ServerPlayerEntity player, MinecraftServer server) {
-            ServerWorld dest = (dim.equals(DOMAIN_KEY) || dim.equals(com.yppowers.power.timewarper.TimeDomainManager.TIME_DOMAIN_KEY))
-                    ? server.getOverworld() : server.getWorld(dim);
-            if (dest == null) dest = server.getOverworld();
-            if (dest == server.getOverworld() && (dim.equals(DOMAIN_KEY) || dim.equals(com.yppowers.power.timewarper.TimeDomainManager.TIME_DOMAIN_KEY))) {
+            boolean pocketDim = dim.equals(DOMAIN_KEY)
+                    || dim.equals(com.yppowers.power.timewarper.TimeDomainManager.TIME_DOMAIN_KEY);
+            ServerWorld dest = pocketDim ? server.getOverworld() : server.getWorld(dim);
+            if (dest == null) {
+                dest = server.getOverworld();
+                var sp = dest.getSpawnPoint().getPos();
+                player.teleport(dest, sp.getX() + 0.5, sp.getY() + 1.0, sp.getZ() + 0.5, Set.of(), yaw, pitch, true);
+                return;
+            }
+            if (pocketDim) {
                 var sp = dest.getSpawnPoint().getPos();
                 player.teleport(dest, sp.getX() + 0.5, sp.getY() + 1.0, sp.getZ() + 0.5, Set.of(), yaw, pitch, true);
                 return;
@@ -242,12 +248,14 @@ public final class DomainManager {
         savePendingReturn(server, owner.getUuid(), ownerOrigin);
         sessionOwnerByMember.put(owner.getUuid(), owner.getUuid());
 
+        owner.stopRiding();
+        owner.fallDistance = 0.0f;
         owner.teleport(domain, session.centerX + 0.5, DomainPlatformBuilder.FLOOR_Y + 1.0, 0.5, Set.of(), owner.getYaw(), owner.getPitch(), true);
         applyOwnerBoosts(owner);
 
         int idx = 0;
         for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
-            if (p == owner || !p.isAlive() || p.isSpectator() || p.getEntityWorld() != c.world) continue;
+            if (p == owner || !p.isAlive() || p.isSpectator() || p.isCreative() || p.getEntityWorld() != c.world) continue;
             if (p.getEntityPos().distanceTo(c.center) > c.pullRadius) continue;
             SavedLocation loc = capture(p);
             session.origins.put(p.getUuid(), loc);
@@ -258,6 +266,8 @@ public final class DomainManager {
             double angle = (Math.PI * 2.0 * idx++) / 6.0;
             double x = Math.cos(angle) * 14.0;
             double z = Math.sin(angle) * 14.0;
+            p.stopRiding();
+            p.fallDistance = 0.0f;
             p.teleport(domain, session.centerX + x + 0.5, DomainPlatformBuilder.FLOOR_Y + 1.0, z + 0.5, Set.of(), p.getYaw(), p.getPitch(), true);
             p.sendMessage(Text.literal("Pulled into " + owner.getName().getString() + "'s Pocket Domain!").formatted(Formatting.LIGHT_PURPLE, Formatting.BOLD), true);
         }
@@ -275,6 +285,8 @@ public final class DomainManager {
             if (p != null) {
                 if (id.equals(session.ownerId)) removeOwnerBoosts(p);
                 if (p.isAlive()) {
+                    p.stopRiding();
+                    p.fallDistance = 0.0f;
                     entry.getValue().teleport(p, server);
                     clearPendingReturn(server, id);
                     p.sendMessage(Text.literal("The Pocket Domain collapsed.").formatted(Formatting.AQUA), true);
@@ -319,6 +331,8 @@ public final class DomainManager {
             DomainSession s = sessions.get(ownerId);
             ServerWorld domain = server.getWorld(DOMAIN_KEY);
             if (domain != null && s != null) {
+                newPlayer.stopRiding();
+                newPlayer.fallDistance = 0.0f;
                 newPlayer.teleport(domain, s.centerX + 10.5, DomainPlatformBuilder.FLOOR_Y + 1.0, 0.5, Set.of(), newPlayer.getYaw(), newPlayer.getPitch(), true);
             }
             return;

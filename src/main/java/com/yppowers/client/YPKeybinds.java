@@ -10,6 +10,7 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.util.Identifier;
+import net.minecraft.world.GameMode;
 import org.lwjgl.glfw.GLFW;
 
 /**
@@ -24,6 +25,7 @@ public final class YPKeybinds {
     private static KeyBinding KEY_CONFIRM_DESTRUCTIVE;
     private static KeyBinding KEY_GUIDE;
     private static long lastJumpPressMs;
+    private static boolean lastJumpPressed;
 
     private YPKeybinds() {}
 
@@ -49,16 +51,26 @@ public final class YPKeybinds {
             }
             return "2xSpace";
         }
+        String sneak = sneakLabel();
         return switch (slot) {
             case PRIMARY -> labelOf(KEY_PRIMARY, "G");
-            case PRIMARY_ALT -> "Shift+" + labelOf(KEY_PRIMARY, "G");
+            case PRIMARY_ALT -> sneak + "+" + labelOf(KEY_PRIMARY, "G");
             case SECONDARY -> labelOf(KEY_SECONDARY, "H");
-            case SECONDARY_ALT -> "Shift+" + labelOf(KEY_SECONDARY, "H");
+            case SECONDARY_ALT -> sneak + "+" + labelOf(KEY_SECONDARY, "H");
             case ULTIMATE -> labelOf(KEY_ULTIMATE, "V");
-            case AWAKENING -> "Shift+" + labelOf(KEY_ULTIMATE, "V");
+            case AWAKENING -> sneak + "+" + labelOf(KEY_ULTIMATE, "V");
             case CONFIRM_DESTRUCTIVE -> labelOf(KEY_CONFIRM_DESTRUCTIVE, "F6");
             default -> slot.defaultKeyLabel();
         };
+    }
+
+    private static String sneakLabel() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client != null && client.options != null && client.options.sneakKey != null
+                && !client.options.sneakKey.isUnbound()) {
+            return compactKeyName(client.options.sneakKey.getBoundKeyLocalizedText().getString());
+        }
+        return "Shift";
     }
 
     private static String labelOf(KeyBinding kb, String fallback) {
@@ -88,12 +100,13 @@ public final class YPKeybinds {
         boolean active = client.player != null && client.world != null && client.currentScreen == null;
         if (!active) {
             lastJumpPressMs = 0L;
+            lastJumpPressed = client.options != null && client.options.jumpKey != null
+                    && client.options.jumpKey.isPressed();
             drain(KEY_PRIMARY);
             drain(KEY_SECONDARY);
             drain(KEY_ULTIMATE);
             drain(KEY_CONFIRM_DESTRUCTIVE);
             drain(KEY_GUIDE);
-            while (client.options.jumpKey.wasPressed()) {}
             return;
         }
 
@@ -102,17 +115,24 @@ public final class YPKeybinds {
             return;
         }
 
-        while (client.options.jumpKey.wasPressed()) {
+        GameMode gameMode = client.interactionManager == null ? null
+                : client.interactionManager.getCurrentGameMode();
+        boolean canSkyDoubleJump = ClientState.hasPower(PowerId.BOOTS_SKY)
+                && !ClientState.hud.grimoireSkillsetActive()
+                && gameMode != null && gameMode.isSurvivalLike();
+        boolean jumpDown = client.options.jumpKey.isPressed();
+        if (canSkyDoubleJump && jumpDown && !lastJumpPressed) {
             long now = System.currentTimeMillis();
             if (lastJumpPressMs != 0L && now - lastJumpPressMs <= 350L) {
-                if (ClientState.hasPower(PowerId.BOOTS_SKY) && !ClientState.hud.grimoireSkillsetActive()) {
-                    YPClientNetworking.sendTrigger(AbilitySlot.DOUBLE_JUMP);
-                }
+                YPClientNetworking.sendTrigger(AbilitySlot.DOUBLE_JUMP);
                 lastJumpPressMs = 0L;
             } else {
                 lastJumpPressMs = now;
             }
+        } else if (!canSkyDoubleJump) {
+            lastJumpPressMs = 0L;
         }
+        lastJumpPressed = jumpDown;
 
         boolean sneaking = client.player.isSneaking();
         while (KEY_PRIMARY.wasPressed()) {

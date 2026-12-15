@@ -19,6 +19,6 @@ public abstract class ShadowArcherCrosshairMixin {
 
     @Inject(method = "updateCrosshairTarget", at = @At("TAIL"))
     private void yppowers$repairDisguiseCrosshair(float tickProgress, CallbackInfo ci) {
-        ShadowArcherClientInput.repairCrosshair(this.client);
+        ShadowArcherClientInput.repairCrosshair(this.client, tickProgress);
     }
 }

@@ -54,14 +54,21 @@ public final class TimeCloneSkinManager {
 
         if (url == null || url.isBlank()) {
             client.execute(() -> {
-                if (gen != generation) { LOADING.remove(base); return; }
+                if (gen != generation) return;
+                NativeImage img = null;
                 try (var stream = client.getResourceManager().getResource(base).orElseThrow().getInputStream()) {
-                    NativeImage img = NativeImage.read(stream);
+                    img = NativeImage.read(stream);
+                    img = remapLegacy64x32(img);
                     tintGold(img);
-                    registerGold(client, base, img, gen);
+                    NativeImage ready = img;
+                    img = null;
+                    registerGold(client, base, ready, gen);
                 } catch (Exception ex) {
-                    LOADING.remove(base);
-                    FAILED.add(base);
+                    if (img != null) img.close();
+                    if (gen == generation) {
+                        LOADING.remove(base);
+                        FAILED.add(base);
+                    }
                 }
             });
             return;
@@ -77,10 +84,11 @@ public final class TimeCloneSkinManager {
                     image = NativeImage.read(stream);
                 }
                 if (image == null) throw new IllegalStateException("Empty skin image");
+                image = remapLegacy64x32(image);
                 tintGold(image);
                 NativeImage ready = image;
-                image = null;
                 client.execute(() -> registerGold(client, base, ready, gen));
+                image = null;
             } catch (Exception ex) {
                 if (image != null) image.close();
                 if (gen == generation) {
@@ -91,16 +99,44 @@ public final class TimeCloneSkinManager {
         });
     }
 
+    private static NativeImage remapLegacy64x32(NativeImage image) {
+        if (image == null || image.getWidth() != 64 || image.getHeight() != 32) return image;
+        NativeImage remapped = new NativeImage(64, 64, true);
+        try {
+            for (int y = 0; y < 32; y++) {
+                for (int x = 0; x < 64; x++) {
+                    remapped.setColorArgb(x, y, image.getColorArgb(x, y));
+                }
+            }
+            // Legacy 64x32 skins have no left limbs; mirror right leg/arm into the modern 64x64 slots.
+            for (int y = 0; y < 16; y++) {
+                for (int x = 0; x < 16; x++) {
+                    remapped.setColorArgb(16 + x, 48 + y, image.getColorArgb(15 - x, 16 + y));
+                    remapped.setColorArgb(32 + x, 48 + y, image.getColorArgb(40 + 15 - x, 16 + y));
+                }
+            }
+        } catch (RuntimeException ex) {
+            remapped.close();
+            throw ex;
+        }
+        image.close();
+        return remapped;
+    }
+
     private static void registerGold(MinecraftClient client, Identifier base, NativeImage image, int gen) {
         if (gen != generation) {
             image.close();
-            LOADING.remove(base);
             return;
         }
         Identifier goldId = Identifier.of(YPPowersMod.MOD_ID, "time_clone/gold/" + base.getNamespace() + "/" + base.getPath());
-        client.getTextureManager().registerTexture(goldId, new NativeImageBackedTexture(() -> "YP Time Clone Gold", image));
-        GOLD_TEXTURES.put(base, goldId);
-        LOADING.remove(base);
+        try {
+            client.getTextureManager().registerTexture(goldId, new NativeImageBackedTexture(() -> "YP Time Clone Gold", image));
+            GOLD_TEXTURES.put(base, goldId);
+            LOADING.remove(base);
+        } catch (RuntimeException ex) {
+            image.close();
+            throw ex;
+        }
     }
 
     private static void tintGold(NativeImage image) {

@@ -31,6 +31,8 @@ import net.minecraft.entity.boss.dragon.EnderDragonEntity;
 import net.minecraft.entity.mob.ElderGuardianEntity;
 import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.entity.mob.WardenEntity;
+import net.minecraft.entity.passive.AbstractHorseEntity;
+import net.minecraft.entity.passive.TameableEntity;
 import net.minecraft.entity.SpawnReason;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
@@ -185,6 +187,7 @@ public final class ShadowArcherPower extends Power {
         for (MobEntity mob : world.getEntitiesByClass(MobEntity.class, area, Entity::isAlive)) {
             if (recruited.size() >= DOMINION_CAP) break;
             if (isBossMob(mob)) continue;
+            if (mob instanceof TameableEntity || mob instanceof AbstractHorseEntity) continue;
             if (recruited.contains(mob.getUuid())) continue;
             if (mob.getCommandTags().contains(DISGUISE_TAG)) continue;
             if (ACTIVE_MORPHS.values().stream().anyMatch(m -> m.disguise == mob)) continue;
@@ -400,24 +403,27 @@ public final class ShadowArcherPower extends Power {
             return;
         }
         CooldownSystem cds = CooldownSystem.get(server);
-        if (!cds.checkReady(player, CD_MORPH, "Morph")) return;
+        if (!TestModeSystem.isEnabled(player.getUuid()) && !cds.checkReady(player, CD_MORPH, "Morph")) return;
 
         MorphRegistry.MorphProfile profile = MorphRegistry.get(requestedMobId);
         if (profile == null) return;
-        applyMorph(player, profile);
-        cds.set(player.getUuid(), CD_MORPH, YPConfig.get().powers.shadowArcher.morphCooldownTicks);
+        boolean testMode = TestModeSystem.isEnabled(player.getUuid());
+        if (applyMorph(player, profile) && !testMode) {
+            cds.set(player.getUuid(), CD_MORPH, YPConfig.get().powers.shadowArcher.morphCooldownTicks);
+        }
     }
 
-    private void applyMorph(ServerPlayerEntity player, MorphRegistry.MorphProfile profile) {
+    private boolean applyMorph(ServerPlayerEntity player, MorphRegistry.MorphProfile profile) {
+        player.stopRiding();
         clearMorph(player, false);
-        if (!(player.getEntityWorld() instanceof ServerWorld world)) return;
+        if (!(player.getEntityWorld() instanceof ServerWorld world)) return false;
         Identifier id = Identifier.tryParse(profile.entityId());
-        if (id == null || !Registries.ENTITY_TYPE.containsId(id)) return;
+        if (id == null || !Registries.ENTITY_TYPE.containsId(id)) return false;
         // EnderDragonEntity ignores setAiDisabled(true) and destroys world blocks; use safe Phantom disguise proxy
         EntityType<?> type = "minecraft:ender_dragon".equals(profile.entityId())
                 ? EntityType.PHANTOM : Registries.ENTITY_TYPE.get(id);
         Entity disguise = type.create(world, SpawnReason.TRIGGERED);
-        if (disguise == null) return;
+        if (disguise == null) return false;
 
         disguise.refreshPositionAndAngles(player.getX(), player.getY(), player.getZ(), player.getYaw(), player.getPitch());
         disguise.setInvulnerable(true);
@@ -428,7 +434,7 @@ public final class ShadowArcherPower extends Power {
         world.spawnEntity(disguise);
 
         ACTIVE_MORPHS.put(player.getUuid(), new ActiveMorph(profile, disguise));
-        player.addStatusEffect(new StatusEffectInstance(StatusEffects.INVISIBILITY, StatusEffectInstance.INFINITE, 0, false, false));
+        player.addStatusEffect(new StatusEffectInstance(StatusEffects.INVISIBILITY, 40, 0, false, false));
 
         if (profile.canFly()) {
             FlightSystem.grant(player, FlightSystem.Source.SHADOW_ARCHER_MORPH);
@@ -442,6 +448,7 @@ public final class ShadowArcherPower extends Power {
         VfxSystem.burst(world, ParticleTypes.PORTAL, player.getEntityPos().add(0, 1.0, 0), 26, 0.6, 0.12);
         VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.ENTITY_ILLUSIONER_MIRROR_MOVE, SoundCategory.PLAYERS, 1.0f, 1.2f);
         player.sendMessage(Text.literal("Morphed into " + profile.displayName() + "!").formatted(Formatting.LIGHT_PURPLE, Formatting.BOLD), true);
+        return true;
     }
 
     private void clearMorph(ServerPlayerEntity player, boolean notify) {
@@ -590,6 +597,23 @@ public final class ShadowArcherPower extends Power {
     @Override
     public void onServerTick(MinecraftServer server) {
         arrowHandler.serverTick(server);
+        if (server.getTicks() % 20 == 0) {
+            sweepUntrackedDisguises(server);
+        }
+    }
+
+    private static void sweepUntrackedDisguises(MinecraftServer server) {
+        Set<UUID> tracked = new HashSet<>();
+        for (ActiveMorph m : ACTIVE_MORPHS.values()) {
+            if (m.disguise != null) tracked.add(m.disguise.getUuid());
+        }
+        for (ServerWorld world : server.getWorlds()) {
+            for (Entity e : world.iterateEntities()) {
+                if (e.getCommandTags().contains(DISGUISE_TAG) && !tracked.contains(e.getUuid())) {
+                    e.discard();
+                }
+            }
+        }
     }
 
     @Override
@@ -612,6 +636,24 @@ public final class ShadowArcherPower extends Power {
         }
         morph.disguise.refreshPositionAndAngles(player.getX(), player.getY(), player.getZ(), player.getYaw(), player.getPitch());
         morph.disguise.setHeadYaw(player.getHeadYaw());
+        StatusEffectInstance invis = player.getStatusEffect(StatusEffects.INVISIBILITY);
+        if (invis != null && invis.getDuration() == StatusEffectInstance.INFINITE) {
+            player.removeStatusEffect(StatusEffects.INVISIBILITY);
+            invis = null;
+        }
+        if (invis == null || invis.getDuration() <= 10) {
+            player.addStatusEffect(new StatusEffectInstance(StatusEffects.INVISIBILITY, 40, 0, false, false));
+        }
+        if (morph.profile.spiderClimb() && player.horizontalCollision
+                && !player.isTouchingWater() && !player.isGliding()) {
+            Vec3d vel = player.getVelocity();
+            double climb = 0.28;
+            if (vel.y < climb) {
+                player.setVelocity(vel.x, climb, vel.z);
+                ((EntityVelocityAccessor) player).invokeYppowersScheduleVelocityUpdate();
+            }
+            player.fallDistance = 0.0f;
+        }
         if (morph.profile.aquatic()) {
             StatusEffectInstance wb = player.getStatusEffect(StatusEffects.WATER_BREATHING);
             if (wb == null || wb.getDuration() <= 10) {
@@ -677,9 +719,26 @@ public final class ShadowArcherPower extends Power {
         ensureDuskfall(player);
         ActiveMorph morph = ACTIVE_MORPHS.get(player.getUuid());
         if (morph != null && morph.disguise != null && !morph.disguise.isRemoved()) {
+            StatusEffectInstance currentInvis = player.getStatusEffect(StatusEffects.INVISIBILITY);
+            if (currentInvis != null && currentInvis.getDuration() == StatusEffectInstance.INFINITE) {
+                player.removeStatusEffect(StatusEffects.INVISIBILITY);
+                currentInvis = null;
+            }
+            if (currentInvis == null) {
+                player.addStatusEffect(new StatusEffectInstance(StatusEffects.INVISIBILITY, 40, 0, false, false));
+            }
             YPNetworking.sendMorphView(player, true, morph.disguise.getId(),
                     morph.profile.eyeHeight(), morph.profile.entityHeight(), morph.profile.entityId());
         } else {
+            if (morph != null) clearMorph(player, false);
+            StatusEffectInstance invis = player.getStatusEffect(StatusEffects.INVISIBILITY);
+            if (invis != null && invis.getDuration() == StatusEffectInstance.INFINITE) {
+                player.removeStatusEffect(StatusEffects.INVISIBILITY);
+            }
+            if (!player.isCreative() && !player.isSpectator() && player.getAbilities().getFlySpeed() != 0.05f) {
+                player.getAbilities().setFlySpeed(0.05f);
+                player.sendAbilitiesUpdate();
+            }
             YPNetworking.sendMorphView(player, false, -1, 1.62f, 1.8f, "");
         }
     }
@@ -717,6 +776,7 @@ public final class ShadowArcherPower extends Power {
             if (m.disguise != null && !m.disguise.isRemoved()) m.disguise.discard();
         }
         ACTIVE_MORPHS.clear();
+        sweepUntrackedDisguises(server);
     }
 
     @Override

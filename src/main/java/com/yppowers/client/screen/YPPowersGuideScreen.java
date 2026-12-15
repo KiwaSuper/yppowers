@@ -17,6 +17,9 @@ import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.text.OrderedText;
 import net.minecraft.text.Text;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Clean 3-tab Power Menu (default key: U, or {@code /yp guide}):
  * 1. Power & Rituals: current power, live Ritual progress, Awakening status/cooldown, Grimoire status & quick actions.
@@ -30,9 +33,13 @@ public final class YPPowersGuideScreen extends Screen {
     private static final String[] ANCHORS = {"TOP_LEFT", "TOP_RIGHT", "TOP_CENTER", "BOTTOM_LEFT", "BOTTOM_RIGHT"};
     private static final int SIDEBAR_PER_PAGE = 9;
 
+    private record GuideLine(OrderedText text, int color, boolean shadow, int advance, int indent) {}
+    private static final int GUIDE_DETAIL_SCROLL_STEP = 18;
+
     private Tab activeTab = Tab.POWER_RITUALS;
     private PowerId selectedPower;
     private int sidebarPage = 0;
+    private int guideScroll = 0;
 
     public YPPowersGuideScreen() {
         super(Text.literal("YP Powers — Power Menu"));
@@ -53,21 +60,21 @@ public final class YPPowersGuideScreen extends Screen {
         int tabW = Math.min(120, Math.max(56, (panelW - 68) / 3));
         ButtonWidget ritualTab = ButtonWidget.builder(Text.literal("Power & Rituals"), b -> {
             this.activeTab = Tab.POWER_RITUALS;
-            this.init();
+            this.clearAndInit();
         }).dimensions(left, top, tabW, 20).build();
         ritualTab.active = this.activeTab != Tab.POWER_RITUALS;
         this.addDrawableChild(ritualTab);
 
         ButtonWidget guideTab = ButtonWidget.builder(Text.literal("Powers Guide (17)"), b -> {
             this.activeTab = Tab.GUIDE;
-            this.init();
+            this.clearAndInit();
         }).dimensions(left + tabW + 4, top, tabW, 20).build();
         guideTab.active = this.activeTab != Tab.GUIDE;
         this.addDrawableChild(guideTab);
 
         ButtonWidget hudTab = ButtonWidget.builder(Text.literal("HUD Settings"), b -> {
             this.activeTab = Tab.HUD_SETTINGS;
-            this.init();
+            this.clearAndInit();
         }).dimensions(left + (tabW + 4) * 2, top, tabW, 20).build();
         hudTab.active = this.activeTab != Tab.HUD_SETTINGS;
         this.addDrawableChild(hudTab);
@@ -85,7 +92,7 @@ public final class YPPowersGuideScreen extends Screen {
     private void initRitualsTab(int left, int startY, int panelW) {
         PowerId assigned = ClientState.currentPower();
         int btnY = startY + 168;
-        if (assigned == null) return;
+        if (assigned == null || ClientState.hud.grimoireSkillsetActive()) return;
 
         int nextX = left + 10;
         int availW = Math.max(100, panelW - 20);
@@ -141,7 +148,8 @@ public final class YPPowersGuideScreen extends Screen {
             String label = (id == assigned ? "* " : "") + id.displayName();
             ButtonWidget btn = ButtonWidget.builder(Text.literal(label), b -> {
                 this.selectedPower = id;
-                this.init();
+                this.guideScroll = 0;
+                this.clearAndInit();
             }).dimensions(left, startY + row * 21, 134, 19).build();
             btn.active = (id != this.selectedPower);
             this.addDrawableChild(btn);
@@ -151,7 +159,7 @@ public final class YPPowersGuideScreen extends Screen {
         ButtonWidget prev = ButtonWidget.builder(Text.literal("< Prev"), b -> {
             if (sidebarPage > 0) {
                 sidebarPage--;
-                this.init();
+                this.clearAndInit();
             }
         }).dimensions(left, navY, 64, 18).build();
         prev.active = sidebarPage > 0;
@@ -160,7 +168,7 @@ public final class YPPowersGuideScreen extends Screen {
         ButtonWidget next = ButtonWidget.builder(Text.literal("Next >"), b -> {
             if (sidebarPage < maxPage) {
                 sidebarPage++;
-                this.init();
+                this.clearAndInit();
             }
         }).dimensions(left + 70, navY, 64, 18).build();
         next.active = sidebarPage < maxPage;
@@ -175,14 +183,14 @@ public final class YPPowersGuideScreen extends Screen {
                 Text.literal("Energy Bar: " + (cfg.showEnergyBar ? "ON" : "OFF")), b -> {
                     cfg.showEnergyBar = !cfg.showEnergyBar;
                     YPConfig.save();
-                    this.init();
+                    this.clearAndInit();
                 }).dimensions(left, startY, colW, 20).build());
 
         this.addDrawableChild(ButtonWidget.builder(
                 Text.literal("Power & Cooldown Panel: " + (cfg.showPowerPanel ? "ON" : "OFF")), b -> {
                     cfg.showPowerPanel = !cfg.showPowerPanel;
                     YPConfig.save();
-                    this.init();
+                    this.clearAndInit();
                 }).dimensions(left + colW + 12, startY, colW, 20).build());
 
         int anchorY = startY + 38;
@@ -193,7 +201,7 @@ public final class YPPowersGuideScreen extends Screen {
                 cfg.anchor = anchor;
                 cfg.validate();
                 YPConfig.save();
-                this.init();
+                this.clearAndInit();
             }).dimensions(left + i * (btnW + 4), anchorY, btnW, 20).build();
             btn.active = !anchor.equals(cfg.anchor);
             this.addDrawableChild(btn);
@@ -203,14 +211,14 @@ public final class YPPowersGuideScreen extends Screen {
         addOffsetRow(left, offXY, () -> cfg.offsetX, v -> {
             cfg.offsetX = Math.max(0, Math.min(2000, v));
             YPConfig.save();
-            this.init();
+            this.clearAndInit();
         });
 
         int offYY = offXY + 28;
         addOffsetRow(left, offYY, () -> cfg.offsetY, v -> {
             cfg.offsetY = Math.max(0, Math.min(2000, v));
             YPConfig.save();
-            this.init();
+            this.clearAndInit();
         });
 
         this.addDrawableChild(ButtonWidget.builder(Text.literal("Reset HUD Defaults"), b -> {
@@ -220,7 +228,7 @@ public final class YPPowersGuideScreen extends Screen {
             cfg.offsetX = 8;
             cfg.offsetY = 8;
             YPConfig.save();
-            this.init();
+            this.clearAndInit();
         }).dimensions(left, offYY + 36, 150, 20).build());
     }
 
@@ -236,13 +244,18 @@ public final class YPPowersGuideScreen extends Screen {
     }
 
     @Override
+    public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
+        // Skip vanilla blur/darkening so the HUD Settings live preview stays crisp.
+        context.fill(0, 0, this.width, this.height, this.activeTab == Tab.HUD_SETTINGS ? 0x440A0A12 : 0x990A0A12);
+    }
+
+    @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         int panelW = Math.min(490, this.width - 24);
         int left = (this.width - panelW) / 2;
         int top = Math.max(18, (this.height - 256) / 2);
         int panelH = 250;
 
-        context.fill(0, 0, this.width, this.height, this.activeTab == Tab.HUD_SETTINGS ? 0x440A0A12 : 0x990A0A12);
         context.fill(left - 8, top - 8, left + panelW + 8, top + panelH + 8, 0xCC12121C);
         context.fill(left - 8, top - 8, left + panelW + 8, top - 6, 0xFF6B5CE7);
 
@@ -322,7 +335,81 @@ public final class YPPowersGuideScreen extends Screen {
         context.drawText(this.textRenderer, "Settings save automatically to config/yppowers.json.", left, startY + 178, 0xFF8899AA, true);
     }
 
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+        if (this.activeTab == Tab.GUIDE) {
+            int panelW = Math.min(490, this.width - 24);
+            int left = (this.width - panelW) / 2;
+            int top = Math.max(18, (this.height - 256) / 2);
+            int detailX = left + 144;
+            int detailY = top + 28;
+            int detailW = Math.max(1, panelW - 144);
+            int detailH = 250 - 32;
+            if (mouseX >= detailX && mouseX <= left + panelW
+                    && mouseY >= detailY && mouseY <= detailY + detailH) {
+                int maxScroll = Math.max(0, this.guideContentHeight(this.selectedPower, detailW) - this.guideVisibleHeight(detailH));
+                int delta = (int) Math.round(verticalAmount * GUIDE_DETAIL_SCROLL_STEP);
+                this.guideScroll = Math.max(0, Math.min(maxScroll, this.guideScroll - delta));
+                return true;
+            }
+        }
+        return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+    }
+
+    private int guideWrapWidth(int paneWidth) {
+        return Math.max(32, paneWidth - 18);
+    }
+
+    private int guideVisibleHeight(int paneHeight) {
+        return Math.max(1, paneHeight - 12);
+    }
+
+    private int guideContentHeight(PowerId powerId, int paneWidth) {
+        List<GuideLine> lines = buildGuideLines(powerId, this.guideWrapWidth(paneWidth));
+        int height = 0;
+        for (GuideLine line : lines) height += line.advance();
+        return height + 4;
+    }
+
+    private List<GuideLine> buildGuideLines(PowerId powerId, int wrapWidth) {
+        List<GuideLine> lines = new ArrayList<>();
+        PowerGuideData.PowerEntry entry = PowerGuideData.get(powerId);
+        if (entry == null) return lines;
+        int accent = powerId.accentColor();
+
+        String header = powerId.displayName() + "  (" + powerId.id() + ")";
+        for (OrderedText line : this.textRenderer.wrapLines(Text.literal(header), wrapWidth)) {
+            lines.add(new GuideLine(line, accent, true, 11, 10));
+        }
+        for (OrderedText line : this.textRenderer.wrapLines(Text.literal(entry.role()), wrapWidth)) {
+            lines.add(new GuideLine(line, 0xFFB0B8CC, false, 11, 10));
+        }
+        lines.add(new GuideLine(Text.empty().asOrderedText(), 0, false, 3, 10));
+
+        if (!entry.passives().isEmpty()) {
+            lines.add(new GuideLine(Text.literal("Passives:").asOrderedText(), 0xFF8CE6B0, true, 11, 10));
+            for (String p : entry.passives()) {
+                for (OrderedText line : this.textRenderer.wrapLines(Text.literal("• " + p), wrapWidth)) {
+                    lines.add(new GuideLine(line, 0xFFDADAE6, false, 10, 12));
+                }
+            }
+            lines.add(new GuideLine(Text.empty().asOrderedText(), 0, false, 4, 10));
+        }
+
+        lines.add(new GuideLine(Text.literal("Abilities (your current keybinds):").asOrderedText(), 0xFFFFD566, true, 12, 10));
+        for (PowerGuideData.AbilityEntry ab : entry.abilities()) {
+            String keyLabel = ab.slot() != null ? YPKeybinds.getBoundKeyLabel(ab.slot()) : ab.customTrigger();
+            String full = "[" + keyLabel + "] " + ab.name() + " — " + ab.description();
+            for (OrderedText line : this.textRenderer.wrapLines(Text.literal(full), wrapWidth)) {
+                lines.add(new GuideLine(line, 0xFFE8E8F4, false, 10, 12));
+            }
+            lines.add(new GuideLine(Text.empty().asOrderedText(), 0, false, 2, 10));
+        }
+        return lines;
+    }
+
     private void renderPowerDetail(DrawContext context, int x, int y, int w, int h) {
+        if (w <= 0 || h <= 0) return;
         PowerGuideData.PowerEntry entry = PowerGuideData.get(this.selectedPower);
         if (entry == null) return;
         int accent = this.selectedPower.accentColor();
@@ -330,38 +417,37 @@ public final class YPPowersGuideScreen extends Screen {
         context.fill(x, y, x + w, y + h, 0xAA0C0C14);
         context.fill(x, y, x + 3, y + h, accent);
 
-        int cy = y + 7;
-        String header = this.selectedPower.displayName() + "  (" + this.selectedPower.id() + ")";
-        context.drawText(this.textRenderer, header, x + 10, cy, accent, true);
-        cy += 12;
-        context.drawText(this.textRenderer, entry.role(), x + 10, cy, 0xFFB0B8CC, false);
-        cy += 14;
+        int wrapWidth = this.guideWrapWidth(w);
+        List<GuideLine> lines = buildGuideLines(this.selectedPower, wrapWidth);
+        int contentHeight = 4;
+        for (GuideLine line : lines) contentHeight += line.advance();
+        int visibleHeight = this.guideVisibleHeight(h);
+        int maxScroll = Math.max(0, contentHeight - visibleHeight);
+        if (this.guideScroll > maxScroll) this.guideScroll = maxScroll;
+        if (this.guideScroll < 0) this.guideScroll = 0;
 
-        if (!entry.passives().isEmpty()) {
-            context.drawText(this.textRenderer, "Passives:", x + 10, cy, 0xFF8CE6B0, true);
-            cy += 11;
-            for (String p : entry.passives()) {
-                for (OrderedText line : this.textRenderer.wrapLines(Text.literal("• " + p), w - 18)) {
-                    if (cy > y + h - 12) return;
-                    context.drawText(this.textRenderer, line, x + 12, cy, 0xFFDADAE6, false);
-                    cy += 10;
+        context.enableScissor(x, y, x + w, y + h);
+        try {
+            int cy = y + 7 - this.guideScroll;
+            for (GuideLine line : lines) {
+                if (cy + line.advance() >= y && cy <= y + h) {
+                    context.drawText(this.textRenderer, line.text(), x + line.indent(), cy, line.color(), line.shadow());
                 }
+                cy += line.advance();
             }
-            cy += 4;
+        } finally {
+            context.disableScissor();
         }
 
-        context.drawText(this.textRenderer, "Abilities (your current keybinds):", x + 10, cy, 0xFFFFD566, true);
-        cy += 12;
-        for (PowerGuideData.AbilityEntry ab : entry.abilities()) {
-            if (cy > y + h - 12) return;
-            String keyLabel = ab.slot() != null ? YPKeybinds.getBoundKeyLabel(ab.slot()) : ab.customTrigger();
-            String full = "[" + keyLabel + "] " + ab.name() + " — " + ab.description();
-            for (OrderedText line : this.textRenderer.wrapLines(Text.literal(full), w - 18)) {
-                if (cy > y + h - 12) return;
-                context.drawText(this.textRenderer, line, x + 12, cy, 0xFFE8E8F4, false);
-                cy += 10;
-            }
-            cy += 2;
+        if (maxScroll > 0) {
+            int trackX = x + w - 4;
+            int trackTop = y + 4;
+            int trackBottom = y + h - 4;
+            int trackH = trackBottom - trackTop;
+            int thumbH = Math.max(12, Math.min(trackH, trackH * visibleHeight / Math.max(1, contentHeight)));
+            int thumbY = trackTop + (int) ((trackH - thumbH) * ((float) this.guideScroll / maxScroll));
+            context.fill(trackX, trackTop, trackX + 2, trackBottom, 0x55000000);
+            context.fill(trackX, thumbY, trackX + 2, thumbY + thumbH, accent);
         }
     }
 

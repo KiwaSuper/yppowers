@@ -54,11 +54,12 @@ public final class VfxCameraMixin {
         @Inject(method = "getFov", at = @At("RETURN"), cancellable = true)
         private void yppowers$applyCosmeticFovPunch(Camera camera, float tickProgress, boolean changingFov,
                                                     CallbackInfoReturnable<Float> cir) {
+            if (!changingFov) return;
             MinecraftClient client = MinecraftClient.getInstance();
-            if (client.player == null || camera.getFocusedEntity() != client.player) return;
+            if (client == null || client.player == null || camera.getFocusedEntity() != client.player) return;
             float punch = ClientVfxSystem.fovPunch();
             if (punch > 0.001f) {
-                cir.setReturnValue(Math.max(30.0f, Math.min(120.0f, cir.getReturnValue() * (1.0f + punch))));
+                cir.setReturnValue(Math.min(170.0f, cir.getReturnValue() * (1.0f + punch)));
             }
         }
     }

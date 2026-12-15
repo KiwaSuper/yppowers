@@ -45,10 +45,23 @@ public final class PoseidonConfirmScreen extends Screen {
     }
 
     @Override
+    public void removed() {
+        if (!this.responded) {
+            this.responded = true;
+            YPClientNetworking.sendPoseidonConfirm(false);
+        }
+        super.removed();
+    }
+
+    @Override
+    public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
+        context.fill(0, 0, this.width, this.height, 0x99060A14);
+    }
+
+    @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         int cx = this.width / 2;
         int cy = this.height / 2;
-        context.fill(0, 0, this.width, this.height, 0x99060A14);
         context.fill(cx - 140, cy - 48, cx + 140, cy + 48, 0xDD0E1828);
         context.fill(cx - 140, cy - 48, cx + 140, cy - 46, 0xFF33B5FF);
         super.render(context, mouseX, mouseY, delta);

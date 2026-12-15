@@ -68,6 +68,7 @@ final class BlackHoleHandler {
 
     void start(ServerPlayerEntity caster) {
         if (!(caster.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+        if (caster.isSpectator() || com.yppowers.artifact.GrimoireSystem.isSkillsetActive(caster)) return;
         PowerConfigs.TimeWarper cfg = YPConfig.get().powers.timeWarper;
 
         // Health sacrifice (never lethal; leaves at least 1 HP)
@@ -95,7 +96,9 @@ final class BlackHoleHandler {
         }
 
         active.put(caster.getUuid(), bh);
-        CooldownSystem.get(world.getServer()).setPersistent(caster.getUuid(), CD_BLACK_HOLE, cfg.blackHoleCooldownTicks);
+        if (!com.yppowers.system.TestModeSystem.isEnabled(caster.getUuid())) {
+            CooldownSystem.get(world.getServer()).setPersistent(caster.getUuid(), CD_BLACK_HOLE, cfg.blackHoleCooldownTicks);
+        }
         VfxSystem.playSound(world, center, SoundEvents.ENTITY_WITHER_SPAWN, SoundCategory.PLAYERS, 1.5f, 0.5f);
         caster.sendMessage(Text.literal("SINGULARITY FORMING!").formatted(Formatting.DARK_PURPLE, Formatting.BOLD), true);
     }
@@ -111,7 +114,8 @@ final class BlackHoleHandler {
         while (it.hasNext()) {
             ActiveBlackHole bh = it.next().getValue();
             ServerPlayerEntity owner = server.getPlayerManager().getPlayer(bh.ownerId);
-            if (owner == null || !owner.isAlive()) {
+            if (owner == null || !owner.isAlive() || owner.isSpectator()
+                    || com.yppowers.artifact.GrimoireSystem.isSkillsetActive(owner)) {
                 it.remove();
                 continue;
             }
@@ -146,13 +150,15 @@ final class BlackHoleHandler {
             if (cfg.blackHoleTerrainDamage && !bh.terrainQueue.isEmpty()) {
                 int budget = cfg.blackHoleMaxBlocksPerTick;
                 while (budget > 0 && !bh.terrainQueue.isEmpty()) {
+                    budget--;
                     BlockPos pos = bh.terrainQueue.poll();
+                    if (!bh.world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
+                    if (TempBlockSystem.isTracked(bh.world, pos)) continue;
                     var state = bh.world.getBlockState(pos);
                     if (!state.isAir() && TimeDomainManager.mayModifyBlock(bh.world, pos)
                             && !TempBlockSystem.isProtectedBlock(bh.world, pos, state)) {
                         bh.world.setBlockState(pos, Blocks.AIR.getDefaultState(), 2);
                         bh.absorbedItems += cfg.blackHoleBlockItemValue;
-                        budget--;
                     }
                 }
             }
@@ -160,16 +166,18 @@ final class BlackHoleHandler {
             // Pull entities & swallow items
             Box box = Box.of(bh.center, cfg.blackHoleEntityRadius * 2.0, cfg.blackHoleEntityRadius * 2.0, cfg.blackHoleEntityRadius * 2.0);
             for (Entity e : bh.world.getEntitiesByClass(Entity.class, box, Entity::isAlive)) {
-                if (e instanceof ItemEntity item && cfg.blackHoleAffectItems
-                        && !com.yppowers.artifact.ArtifactSpawnSystem.isArtifact(item.getStack())) {
-                    Vec3d toCenter = bh.center.subtract(item.getEntityPos());
-                    double dist = toCenter.length();
-                    if (dist < 2.0) {
-                        bh.absorbedItems += item.getStack().getCount();
-                        item.discard();
-                    } else if (dist <= cfg.blackHoleEntityRadius) {
-                        item.setVelocity(toCenter.normalize().multiply(0.8));
-                        ((EntityVelocityAccessor) item).invokeYppowersScheduleVelocityUpdate();
+                if (e instanceof ItemEntity item) {
+                    if (cfg.blackHoleAffectItems
+                            && !com.yppowers.artifact.ArtifactSpawnSystem.isArtifact(item.getStack())) {
+                        Vec3d toCenter = bh.center.subtract(item.getEntityPos());
+                        double dist = toCenter.length();
+                        if (dist < 2.0) {
+                            bh.absorbedItems += item.getStack().getCount();
+                            item.discard();
+                        } else if (dist <= cfg.blackHoleEntityRadius) {
+                            item.setVelocity(toCenter.normalize().multiply(0.8));
+                            ((EntityVelocityAccessor) item).invokeYppowersScheduleVelocityUpdate();
+                        }
                     }
                     continue;
                 }
@@ -212,10 +220,13 @@ final class BlackHoleHandler {
             }
         }
 
-        if (owner == null || !owner.isAlive()) return;
+        if (owner == null || !owner.isAlive() || owner.isSpectator()
+                || com.yppowers.artifact.GrimoireSystem.isSkillsetActive(owner)) return;
         Box box = Box.of(bh.center, radius * 2.0, radius * 2.0, radius * 2.0);
         for (LivingEntity target : bh.world.getEntitiesByClass(LivingEntity.class, box,
-                e -> CombatUtil.canHarm(owner, e))) {
+                e -> CombatUtil.canHarm(owner, e)
+                        && (cfg.blackHoleAffectPlayers || !(e instanceof ServerPlayerEntity))
+                        && (cfg.blackHoleAffectMobs || e instanceof ServerPlayerEntity))) {
             double dist = target.getEntityPos().distanceTo(bh.center);
             if (dist > radius) continue;
             double falloff = Math.max(0.25, 1.0 - (dist / radius) * 0.75);

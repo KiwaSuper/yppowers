@@ -1,9 +1,11 @@
 package com.yppowers.power.illusionist;
 
+import com.yppowers.artifact.GrimoireSystem;
 import com.yppowers.config.PowerConfigs;
 import com.yppowers.config.YPConfig;
 import com.yppowers.core.AbilitySlot;
 import com.yppowers.core.AbilitySpec;
+import com.yppowers.core.PlayerDataStore;
 import com.yppowers.core.Power;
 import com.yppowers.core.PowerId;
 import com.yppowers.mixin.EntityVelocityAccessor;
@@ -17,10 +19,11 @@ import com.yppowers.system.VfxSystem;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityType;
 import net.minecraft.entity.ExperienceOrbEntity;
-import net.minecraft.entity.FallingBlockEntity;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.decoration.DisplayEntity;
 import net.minecraft.entity.boss.WitherEntity;
 import net.minecraft.entity.boss.dragon.EnderDragonEntity;
 import net.minecraft.entity.mob.WardenEntity;
@@ -66,21 +69,23 @@ public final class IllusionistPower extends Power {
         final Vec3d moonCenter;
         final double moonRadius;
         final double weightlessRadius;
+        final double pullRadius;
         final double craterRadius;
         final double damage;
-        final List<FallingBlockEntity> moonBlocks = new ArrayList<>();
+        final List<DisplayEntity.BlockDisplayEntity> moonBlocks = new ArrayList<>();
         final Set<UUID> weightlessEntities = new HashSet<>();
         int ticksRemaining;
         int age;
 
         CelestialPull(UUID ownerId, ServerWorld world, Vec3d center, Vec3d moonCenter, double moonRadius,
-                      double weightlessRadius, double craterRadius, double damage, int ticksRemaining) {
+                      double weightlessRadius, double pullRadius, double craterRadius, double damage, int ticksRemaining) {
             this.ownerId = ownerId;
             this.world = world;
             this.center = center;
             this.moonCenter = moonCenter;
             this.moonRadius = moonRadius;
             this.weightlessRadius = weightlessRadius;
+            this.pullRadius = pullRadius;
             this.craterRadius = craterRadius;
             this.damage = damage;
             this.ticksRemaining = ticksRemaining;
@@ -91,6 +96,8 @@ public final class IllusionistPower extends Power {
     private final Map<UUID, Entity> heldEntities = new HashMap<>();
     private final Map<UUID, Double> gripDistances = new HashMap<>();
     private final List<CelestialPull> activePulls = new ArrayList<>();
+    private final Map<UUID, Boolean> managedNoGravityOriginal = new HashMap<>();
+    private final Map<UUID, Integer> noGravityClaims = new HashMap<>();
 
     @Override
     public PowerId id() {
@@ -157,7 +164,8 @@ public final class IllusionistPower extends Power {
         if (server == null) return false;
         CooldownSystem cds = CooldownSystem.get(server);
         return switch (slot) {
-            case PRIMARY, PRIMARY_ALT, SECONDARY_ALT -> true;
+            case PRIMARY -> cds.checkReady(player, CD_ERASURE, "Spatial Erasure");
+            case PRIMARY_ALT, SECONDARY_ALT -> true;
             case SECONDARY -> {
                 if (heldEntities.containsKey(player.getUuid())) yield true;
                 if (!cds.checkReady(player, CD_GRIP, "Psychokinetic Grip")) yield false;
@@ -250,7 +258,9 @@ public final class IllusionistPower extends Power {
     private static void applyErasureRestoreDamage(ServerWorld world, UUID ownerId, BlockPos center, PowerConfigs.Illusionist cfg) {
         if (world.getServer() == null || GraceSystem.isActive(world.getServer())) return;
         ServerPlayerEntity owner = world.getServer().getPlayerManager().getPlayer(ownerId);
-        if (owner == null || !owner.isAlive()) return;
+        if (owner == null || !owner.isAlive() || owner.isSpectator()
+                || PlayerDataStore.get(world.getServer()).getPowerId(ownerId) != PowerId.ILLUSIONIST
+                || GrimoireSystem.isSkillsetActive(owner)) return;
         Box box = new Box(center).expand(2.0);
         for (LivingEntity e : world.getEntitiesByClass(LivingEntity.class, box, LivingEntity::isAlive)) {
             if (!CombatUtil.canHarm(owner, e)) continue;
@@ -264,11 +274,11 @@ public final class IllusionistPower extends Power {
     private void toggleGrip(ServerPlayerEntity player) {
         UUID id = player.getUuid();
         Entity current = heldEntities.remove(id);
+        MinecraftServer currentServer = player.getEntityWorld().getServer();
         if (current != null) {
-            releaseEntity(current);
-            MinecraftServer server = player.getEntityWorld().getServer();
-            if (server != null) {
-                CooldownSystem.get(server).set(id, CD_GRIP, YPConfig.get().powers.illusionist.gripReleaseCooldownTicks);
+            releaseNoGravity(current, currentServer);
+            if (currentServer != null) {
+                CooldownSystem.get(currentServer).set(id, CD_GRIP, YPConfig.get().powers.illusionist.gripReleaseCooldownTicks);
             }
             player.sendMessage(Text.literal("Released Psychokinetic Grip.").formatted(Formatting.GRAY), true);
             return;
@@ -280,7 +290,7 @@ public final class IllusionistPower extends Power {
         }
         heldEntities.put(id, best);
         gripDistances.put(id, Math.max(2.0, Math.min(10.0, best.getEntityPos().distanceTo(player.getEyePos()))));
-        best.setNoGravity(true);
+        acquireNoGravity(best);
         player.sendMessage(Text.literal("Gripped " + best.getName().getString() + "! (Shift+H or Attack to throw)").formatted(Formatting.LIGHT_PURPLE), true);
     }
 
@@ -301,6 +311,7 @@ public final class IllusionistPower extends Power {
             Vec3d delta = candidate.getBoundingBox().getCenter().subtract(eye);
             double d = delta.length();
             if (d < 0.2 || d > range || look.dotProduct(delta.normalize()) < 0.90) continue;
+            if (!player.canSee(candidate)) continue;
             if (d * d < bestDistSq) {
                 bestDistSq = d * d;
                 best = candidate;
@@ -312,13 +323,13 @@ public final class IllusionistPower extends Power {
     private boolean throwGrip(ServerPlayerEntity player) {
         Entity held = heldEntities.remove(player.getUuid());
         if (held == null || held.isRemoved()) return false;
-        releaseEntity(held);
+        MinecraftServer server = player.getEntityWorld().getServer();
+        releaseNoGravity(held, server);
         PowerConfigs.Illusionist cfg = YPConfig.get().powers.illusionist;
         Vec3d vel = CombatUtil.safeLook(player).multiply(cfg.gripThrowMultiplier);
         held.setVelocity(vel);
         ((EntityVelocityAccessor) held).invokeYppowersScheduleVelocityUpdate();
         RitualSystem.tagEntityCredit(player, PowerId.ILLUSIONIST, "illusionist_kills", held, 140);
-        MinecraftServer server = player.getEntityWorld().getServer();
         if (server != null) CooldownSystem.get(server).set(player.getUuid(), CD_GRIP, cfg.gripReleaseCooldownTicks);
         if (player.getEntityWorld() instanceof ServerWorld world) {
             VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.ENTITY_SHULKER_SHOOT, SoundCategory.PLAYERS, 1.0f, 1.2f);
@@ -345,11 +356,11 @@ public final class IllusionistPower extends Power {
         Vec3d center = hit.getPos();
         double radius = Math.min(14.0, cfg.celestialMoonRadius * cfg.celestialMoonScale);
         Vec3d moonPos = center.add(0, cfg.celestialMoonHeight, 0);
-        double dmg = Math.max(cfg.celestialPullDamage, cfg.celestialCraterDamage);
 
         CelestialPull pull = new CelestialPull(
                 player.getUuid(), world, center, moonPos, radius,
-                cfg.celestialWeightlessRadius, Math.max(cfg.celestialPullRadius, cfg.celestialCraterRadius), dmg, cfg.celestialPullDurationTicks
+                cfg.celestialWeightlessRadius, cfg.celestialPullRadius,
+                cfg.celestialCraterRadius, cfg.celestialCraterDamage, cfg.celestialPullDurationTicks
         );
         spawnHollowMoon(pull, cfg.celestialMoonMaxBlocks);
         activePulls.add(pull);
@@ -371,16 +382,14 @@ public final class IllusionistPower extends Power {
             Vec3d offset = new Vec3d(Math.cos(theta) * r, y, Math.sin(theta) * r).multiply(pull.moonRadius);
             Vec3d pos = pull.moonCenter.add(offset);
             BlockPos bp = BlockPos.ofFloored(pos);
-            // NEVER overwrite real terrain/containers/bedrock via spawnFromBlock!
+            // NEVER overwrite real terrain/containers/bedrock
             if (!pull.world.getBlockState(bp).isAir()) continue;
-            FallingBlockEntity fb = FallingBlockEntity.spawnFromBlock(pull.world, bp, palette[i % palette.length]);
-            if (fb != null) {
-                fb.setNoGravity(true);
-                fb.dropItem = false;
-                fb.timeFalling = 1;
-                fb.setPosition(pos.x, pos.y, pos.z);
-                pull.moonBlocks.add(fb);
-            }
+            DisplayEntity.BlockDisplayEntity display = new DisplayEntity.BlockDisplayEntity(EntityType.BLOCK_DISPLAY, pull.world);
+            display.setBlockState(palette[i % palette.length]);
+            display.setNoGravity(true);
+            display.setPosition(pos.x, pos.y, pos.z);
+            pull.world.spawnEntity(display);
+            pull.moonBlocks.add(display);
         }
     }
 
@@ -403,28 +412,27 @@ public final class IllusionistPower extends Power {
             pull.age++;
             pull.ticksRemaining--;
             ServerPlayerEntity owner = server.getPlayerManager().getPlayer(pull.ownerId);
-            if (owner == null || !owner.isAlive()) {
+            if (owner == null || !owner.isAlive() || owner.isSpectator()
+                    || PlayerDataStore.get(server).getPowerId(pull.ownerId) != PowerId.ILLUSIONIST
+                    || GrimoireSystem.isSkillsetActive(owner)) {
                 restorePullEntities(server, pull);
                 it.remove();
                 continue;
             }
 
-            // Keep hollow moon hovering and slowly rotating
-            for (FallingBlockEntity fb : pull.moonBlocks) {
-                if (fb.isRemoved()) continue;
-                fb.timeFalling = 1;
-                fb.setVelocity(0, 0, 0);
-            }
+            pull.moonBlocks.removeIf(Entity::isRemoved);
 
             // Weightless field + upward gravity well
             Box wBox = Box.of(pull.center, pull.weightlessRadius * 2.0, pull.weightlessRadius * 2.0, pull.weightlessRadius * 2.0);
             for (Entity e : pull.world.getEntitiesByClass(Entity.class, wBox, Entity::isAlive)) {
                 if (!CombatUtil.canHarm(owner, e)) continue;
-                if (e instanceof FallingBlockEntity) continue;
+                if (e instanceof DisplayEntity) continue;
                 double dist = e.getEntityPos().distanceTo(pull.center);
                 if (dist <= pull.weightlessRadius) {
-                    if (pull.weightlessEntities.add(e.getUuid())) e.setNoGravity(true);
-                    if (dist <= pull.craterRadius) {
+                    if (supportsNoGravityTracking(e) && pull.weightlessEntities.add(e.getUuid())) {
+                        acquireNoGravity(e);
+                    }
+                    if (dist <= pull.pullRadius) {
                         Vec3d toMoon = pull.moonCenter.subtract(0, pull.moonRadius + 2.0, 0).subtract(e.getEntityPos());
                         e.setVelocity(toMoon.normalize().multiply(0.35));
                         ((EntityVelocityAccessor) e).invokeYppowersScheduleVelocityUpdate();
@@ -433,10 +441,10 @@ public final class IllusionistPower extends Power {
             }
 
             if (pull.age % 5 == 0) {
-                VfxSystem.ring(pull.world, ParticleTypes.PORTAL, pull.center.add(0, 0.3, 0), pull.craterRadius, 28, 0.05);
+                VfxSystem.ring(pull.world, ParticleTypes.PORTAL, pull.center.add(0, 0.3, 0), pull.pullRadius, 28, 0.05);
             }
             if (pull.age % 12 == 1) {
-                VfxSystem.vortex(pull.world, "rune", pull.center, pull.craterRadius, 0.65f);
+                VfxSystem.vortex(pull.world, "rune", pull.center, pull.pullRadius, 0.65f);
             }
 
             if (pull.ticksRemaining <= 0) {
@@ -449,7 +457,7 @@ public final class IllusionistPower extends Power {
     private void detonateCelestialPull(MinecraftServer server, CelestialPull pull) {
         restorePullEntities(server, pull);
         ServerPlayerEntity owner = server.getPlayerManager().getPlayer(pull.ownerId);
-        if (owner == null || !owner.isAlive() || GraceSystem.isActive(server)) return;
+        if (owner == null || !owner.isAlive() || owner.isSpectator() || GraceSystem.isActive(server)) return;
 
         VfxSystem.flash(pull.world, pull.center.add(0, 1.0, 0));
         VfxSystem.shockwave(pull.world, ParticleTypes.EXPLOSION, ParticleTypes.FLAME, pull.center.add(0, 0.4, 0), pull.craterRadius, 40);
@@ -466,73 +474,65 @@ public final class IllusionistPower extends Power {
         }
     }
 
-    private static void restorePullEntities(MinecraftServer server, CelestialPull pull) {
-        for (FallingBlockEntity fb : pull.moonBlocks) {
-            if (!fb.isRemoved()) fb.discard();
+    private static boolean supportsNoGravityTracking(Entity entity) {
+        return entity instanceof LivingEntity || entity instanceof ItemEntity;
+    }
+
+    private void acquireNoGravity(Entity entity) {
+        if (entity == null || !supportsNoGravityTracking(entity)) return;
+        UUID id = entity.getUuid();
+        int claims = noGravityClaims.getOrDefault(id, 0);
+        if (claims == 0) {
+            managedNoGravityOriginal.put(id, entity.hasNoGravity());
+            if (!entity.hasNoGravity()) entity.setNoGravity(true);
+        }
+        noGravityClaims.put(id, claims + 1);
+    }
+
+    private void releaseNoGravity(Entity entity, MinecraftServer server) {
+        if (entity == null) return;
+        MinecraftServer srv = server != null ? server : entity.getEntityWorld().getServer();
+        releaseNoGravity(entity.getUuid(), srv);
+    }
+
+    private void releaseNoGravity(UUID id, MinecraftServer server) {
+        if (id == null) return;
+        int claims = noGravityClaims.getOrDefault(id, 0);
+        if (claims <= 0) return;
+        if (claims > 1) {
+            noGravityClaims.put(id, claims - 1);
+            return;
+        }
+        noGravityClaims.remove(id);
+        Boolean originallyHad = managedNoGravityOriginal.remove(id);
+        if (Boolean.TRUE.equals(originallyHad)) return;
+        Entity target = findEntity(server, id);
+        if (target != null) target.setNoGravity(false);
+    }
+
+    private static Entity findEntity(MinecraftServer server, UUID id) {
+        if (server == null || id == null) return null;
+        ServerPlayerEntity online = server.getPlayerManager().getPlayer(id);
+        if (online != null) return online;
+        for (ServerWorld world : server.getWorlds()) {
+            Entity found = world.getEntity(id);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private void restorePullEntities(MinecraftServer server, CelestialPull pull) {
+        for (DisplayEntity.BlockDisplayEntity display : pull.moonBlocks) {
+            if (!display.isRemoved()) display.discard();
         }
         pull.moonBlocks.clear();
         for (UUID id : pull.weightlessEntities) {
-            Entity e = pull.world.getEntity(id);
-            if (e == null && server != null) {
-                e = server.getPlayerManager().getPlayer(id);
-            }
-            if (e != null) e.setNoGravity(false);
+            releaseNoGravity(id, server);
         }
         pull.weightlessEntities.clear();
     }
 
-    @Override
-    public void onPlayerTick(ServerPlayerEntity player) {
-        UUID uuid = player.getUuid();
-        Entity held = heldEntities.get(uuid);
-        if (held != null) {
-            MinecraftServer srv = player.getEntityWorld().getServer();
-            if ((srv != null && GraceSystem.isActive(srv)) || held.isRemoved() || !held.isAlive() || held.getEntityWorld() != player.getEntityWorld()) {
-                heldEntities.remove(uuid);
-                releaseEntity(held);
-            } else {
-                double dist = gripDistances.getOrDefault(uuid, YPConfig.get().powers.illusionist.gripDefaultDistance);
-                Vec3d targetPos = player.getEyePos().add(CombatUtil.safeLook(player).multiply(dist));
-                Vec3d vel = targetPos.subtract(held.getEntityPos()).multiply(0.5);
-                held.setVelocity(vel);
-                held.fallDistance = 0.0f;
-                ((EntityVelocityAccessor) held).invokeYppowersScheduleVelocityUpdate();
-            }
-        }
-
-        // Passive item & XP attraction
-        int rad = YPConfig.get().powers.illusionist.gripPassiveRadius;
-        if (rad > 0 && player.getEntityWorld() instanceof ServerWorld world
-                && world.getServer() != null && world.getServer().getTicks() % 5 == 0) {
-            Box box = player.getBoundingBox().expand(rad);
-            for (Entity e : world.getOtherEntities(player, box, x -> x instanceof ItemEntity || x instanceof ExperienceOrbEntity)) {
-                Vec3d pull = player.getEntityPos().add(0, 0.7, 0).subtract(e.getEntityPos());
-                if (pull.lengthSquared() > 0.25) {
-                    e.addVelocity(pull.normalize().multiply(0.25));
-                }
-            }
-        }
-    }
-
-    @Override
-    public void onDeath(ServerPlayerEntity player) {
-        erasureArmed.remove(player.getUuid());
-        releaseEntity(heldEntities.remove(player.getUuid()));
-        gripDistances.remove(player.getUuid());
-    }
-
-    @Override
-    public void onDisconnect(ServerPlayerEntity player) {
-        erasureArmed.remove(player.getUuid());
-        releaseEntity(heldEntities.remove(player.getUuid()));
-        gripDistances.remove(player.getUuid());
-    }
-
-    @Override
-    public void onRemove(ServerPlayerEntity player) {
-        erasureArmed.remove(player.getUuid());
-        releaseEntity(heldEntities.remove(player.getUuid()));
-        gripDistances.remove(player.getUuid());
+    private void cancelPullsFor(ServerPlayerEntity player) {
         MinecraftServer server = player.getEntityWorld().getServer();
         Iterator<CelestialPull> it = activePulls.iterator();
         while (it.hasNext()) {
@@ -545,10 +545,120 @@ public final class IllusionistPower extends Power {
     }
 
     @Override
+    public void onPlayerTick(ServerPlayerEntity player) {
+        UUID uuid = player.getUuid();
+        MinecraftServer srv = player.getEntityWorld().getServer();
+        boolean grace = srv != null && GraceSystem.isActive(srv);
+        Entity held = heldEntities.get(uuid);
+        if (held != null) {
+            boolean invalid = grace || !player.isAlive() || player.isSpectator()
+                    || held.isRemoved() || !held.isAlive() || held.getEntityWorld() != player.getEntityWorld();
+            if (!invalid && !(held instanceof ItemEntity) && !CombatUtil.canHarm(player, held)) {
+                invalid = true;
+            }
+            if (!invalid) {
+                PowerConfigs.Illusionist cfg = YPConfig.get().powers.illusionist;
+                double awakenedBonus = srv != null && AwakeningSystem.isAwakened(srv, uuid, PowerId.ILLUSIONIST) ? 4.0 : 0.0;
+                double dist = gripDistances.getOrDefault(uuid, cfg.gripDefaultDistance);
+                double tether = Math.max(cfg.gripRange + awakenedBonus, dist) + 2.0;
+                if (held.getEntityPos().squaredDistanceTo(player.getEntityPos()) > tether * tether) {
+                    invalid = true;
+                }
+            }
+            if (invalid) {
+                heldEntities.remove(uuid);
+                releaseNoGravity(held, srv);
+            } else {
+                double dist = gripDistances.getOrDefault(uuid, YPConfig.get().powers.illusionist.gripDefaultDistance);
+                Vec3d targetPos = player.getEyePos().add(CombatUtil.safeLook(player).multiply(dist));
+                Vec3d vel = targetPos.subtract(held.getEntityPos()).multiply(0.5);
+                held.setVelocity(vel);
+                held.fallDistance = 0.0f;
+                ((EntityVelocityAccessor) held).invokeYppowersScheduleVelocityUpdate();
+            }
+        }
+
+        if (!player.isAlive() || player.isSpectator() || grace) return;
+
+        // Passive item & XP attraction
+        int rad = YPConfig.get().powers.illusionist.gripPassiveRadius;
+        if (rad > 0 && player.getEntityWorld() instanceof ServerWorld world
+                && world.getServer() != null && world.getServer().getTicks() % 5 == 0) {
+            Box box = player.getBoundingBox().expand(rad);
+            for (Entity e : world.getOtherEntities(player, box, x -> x instanceof ItemEntity || x instanceof ExperienceOrbEntity)) {
+                if (e instanceof ItemEntity item && item.cannotPickup()) continue;
+                Vec3d pull = player.getEntityPos().add(0, 0.7, 0).subtract(e.getEntityPos());
+                if (pull.lengthSquared() > 0.25) {
+                    e.addVelocity(pull.normalize().multiply(0.25));
+                }
+            }
+        }
+    }
+
+    @Override
+    public void onAnyPlayerDisconnect(ServerPlayerEntity player) {
+        UUID id = player.getUuid();
+        if (noGravityClaims.containsKey(id)) {
+            Boolean originallyHad = managedNoGravityOriginal.get(id);
+            noGravityClaims.remove(id);
+            managedNoGravityOriginal.remove(id);
+            if (!Boolean.TRUE.equals(originallyHad)) {
+                player.setNoGravity(false);
+            }
+        }
+        Iterator<Map.Entry<UUID, Entity>> heldIt = heldEntities.entrySet().iterator();
+        while (heldIt.hasNext()) {
+            Map.Entry<UUID, Entity> entry = heldIt.next();
+            Entity held = entry.getValue();
+            if (held == player || (held != null && held.getUuid().equals(id))) {
+                heldIt.remove();
+                gripDistances.remove(entry.getKey());
+            }
+        }
+        for (CelestialPull pull : activePulls) {
+            pull.weightlessEntities.remove(id);
+        }
+    }
+
+    @Override
+    public void onAnyPlayerJoin(ServerPlayerEntity player) {
+        if (!noGravityClaims.containsKey(player.getUuid()) && player.hasNoGravity()) {
+            player.setNoGravity(false);
+        }
+    }
+
+    private void releaseHeldFor(ServerPlayerEntity player) {
+        Entity held = heldEntities.remove(player.getUuid());
+        releaseNoGravity(held, player.getEntityWorld().getServer());
+        gripDistances.remove(player.getUuid());
+    }
+
+    @Override
+    public void onDeath(ServerPlayerEntity player) {
+        erasureArmed.remove(player.getUuid());
+        releaseHeldFor(player);
+        cancelPullsFor(player);
+    }
+
+    @Override
+    public void onDisconnect(ServerPlayerEntity player) {
+        erasureArmed.remove(player.getUuid());
+        releaseHeldFor(player);
+        cancelPullsFor(player);
+    }
+
+    @Override
+    public void onRemove(ServerPlayerEntity player) {
+        erasureArmed.remove(player.getUuid());
+        releaseHeldFor(player);
+        cancelPullsFor(player);
+    }
+
+    @Override
     public void onServerStopping(MinecraftServer server) {
         for (CelestialPull pull : activePulls) restorePullEntities(server, pull);
         activePulls.clear();
-        for (Entity e : heldEntities.values()) releaseEntity(e);
+        for (Entity e : new ArrayList<>(heldEntities.values())) releaseNoGravity(e, server);
         heldEntities.clear();
     }
 
@@ -558,11 +668,7 @@ public final class IllusionistPower extends Power {
         heldEntities.clear();
         erasureArmed.clear();
         gripDistances.clear();
-    }
-
-    private static void releaseEntity(Entity entity) {
-        if (entity != null) {
-            entity.setNoGravity(false);
-        }
+        managedNoGravityOriginal.clear();
+        noGravityClaims.clear();
     }
 }

@@ -46,12 +46,29 @@ public final class GrimoireSystem {
 
     public static boolean hasGrimoire(ServerPlayerEntity player) {
         if (player == null) return false;
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server == null) return false;
         PlayerInventory inv = player.getInventory();
         for (int i = 0; i < inv.size(); i++) {
-            if (ArtifactSpawnSystem.isGrimoire(inv.getStack(i))) return true;
+            ItemStack stack = inv.getStack(i);
+            if (ArtifactSpawnSystem.isGrimoire(stack) && ArtifactSpawnSystem.isCurrentGeneration(server, stack)) return true;
         }
-        return player.currentScreenHandler != null
-                && ArtifactSpawnSystem.isGrimoire(player.currentScreenHandler.getCursorStack());
+        if (player.currentScreenHandler != null) {
+            ItemStack cursor = player.currentScreenHandler.getCursorStack();
+            return ArtifactSpawnSystem.isGrimoire(cursor) && ArtifactSpawnSystem.isCurrentGeneration(server, cursor);
+        }
+        return false;
+    }
+
+    /** Whether Grimoire Mode should pause natural Energy regeneration (active flight or beam). */
+    public static boolean pausesEnergyRegen(ServerPlayerEntity player) {
+        if (player == null || !isSkillsetActive(player)) return false;
+        return player.getAbilities().flying || isBeamActive(player.getUuid());
+    }
+
+    private static double beamPulseEnergyCost(ArtifactConfig cfg) {
+        int pulseTicks = Math.max(2, cfg.grimoireBeamPulseTicks);
+        return Math.max(0.0, cfg.grimoireBeamEnergyPerSecond) * pulseTicks / 20.0;
     }
 
     public static boolean isSkillsetActive(ServerPlayerEntity player) {
@@ -99,6 +116,14 @@ public final class GrimoireSystem {
             player.sendMessage(Text.literal("You are Bleeding. Light Beam is disabled.").formatted(Formatting.RED), true);
             return;
         }
+        ArtifactConfig cfg = YPConfig.get().artifacts;
+        if (!TestModeSystem.isEnabled(player.getUuid())) {
+            double pulseCost = beamPulseEnergyCost(cfg);
+            if (pulseCost > 0.0 && EnergySystem.get(server).getEnergy(player.getUuid()) + 1.0e-6 < pulseCost) {
+                player.sendMessage(Text.literal("Not enough Energy for Light Beam.").formatted(Formatting.RED), true);
+                return;
+            }
+        }
         BEAM_ACTIVE.add(player.getUuid());
         BEAM_CLOCK.put(player.getUuid(), 0);
         if (player.getEntityWorld() instanceof ServerWorld world) {
@@ -141,12 +166,13 @@ public final class GrimoireSystem {
             }
 
             // Coordinated Grimoire Flight (verify energy before granting to prevent 0-energy re-grant loop)
-            boolean hasFlightEnergy = TestModeSystem.isEnabled(id)
+            boolean hasFlightEnergy = player.isCreative() || TestModeSystem.isEnabled(id)
                     || cfg.grimoireFlightEnergyPerSecond <= 0.0
                     || energy.getEnergy(id) + 1.0e-6 >= cfg.grimoireFlightEnergyPerSecond;
             if (skillset && !grace && player.isAlive() && !player.isSpectator() && !energy.isBleeding(id) && hasFlightEnergy) {
                 FlightSystem.grant(player, FlightSystem.Source.GRIMOIRE_OF_LIGHT);
-                if (player.getAbilities().flying && !TestModeSystem.isEnabled(id) && cfg.grimoireFlightEnergyPerSecond > 0.0) {
+                if (player.getAbilities().flying && !player.isCreative() && !TestModeSystem.isEnabled(id)
+                        && cfg.grimoireFlightEnergyPerSecond > 0.0) {
                     int clock = FLIGHT_UPKEEP_CLOCK.merge(id, 1, Integer::sum);
                     if (clock >= 20) {
                         FLIGHT_UPKEEP_CLOCK.put(id, 0);
@@ -168,14 +194,15 @@ public final class GrimoireSystem {
                     continue;
                 }
                 int clock = BEAM_CLOCK.merge(id, 1, Integer::sum);
-                if (clock % 20 == 0 && !TestModeSystem.isEnabled(id) && cfg.grimoireBeamEnergyPerSecond > 0.0) {
-                    if (!energy.trySpendUpkeep(player, cfg.grimoireBeamEnergyPerSecond)) {
+                int pulseTicks = Math.max(2, cfg.grimoireBeamPulseTicks);
+                if (clock % pulseTicks == 0) {
+                    double pulseCost = beamPulseEnergyCost(cfg);
+                    if (!TestModeSystem.isEnabled(id) && pulseCost > 0.0
+                            && !energy.trySpendUpkeep(player, pulseCost)) {
                         stopBeam(player);
                         player.sendMessage(Text.literal("Light Beam ended (Energy depleted).").formatted(Formatting.YELLOW), true);
                         continue;
                     }
-                }
-                if (clock % Math.max(2, cfg.grimoireBeamPulseTicks) == 0) {
                     pulseBeam(player, cfg);
                 }
             }
@@ -208,8 +235,9 @@ public final class GrimoireSystem {
         if (cfg.grimoireBeamBreaksBlocks && hit instanceof net.minecraft.util.hit.BlockHitResult bhr && hit.getType() == HitResult.Type.BLOCK) {
             BlockPos bp = bhr.getBlockPos();
             if (com.yppowers.power.timewarper.TimeDomainManager.mayModifyBlock(world, bp)
+                    && !TempBlockSystem.isPlayerBreakBlocked(world, bp)
                     && !TempBlockSystem.isProtectedBlock(world, bp, world.getBlockState(bp))) {
-                world.setBlockState(bp, Blocks.AIR.getDefaultState(), 2);
+                world.setBlockState(bp, Blocks.AIR.getDefaultState(), net.minecraft.block.Block.NOTIFY_ALL);
             }
         }
     }

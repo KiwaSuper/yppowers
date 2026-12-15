@@ -7,9 +7,11 @@ import com.yppowers.core.AbilitySpec;
 import com.yppowers.core.PlayerDataStore;
 import com.yppowers.core.Power;
 import com.yppowers.core.PowerId;
+import com.yppowers.mixin.EntityVelocityAccessor;
 import com.yppowers.system.AllianceSystem;
 import com.yppowers.system.CooldownSystem;
 import com.yppowers.system.FreezeSystem;
+import com.yppowers.system.TestModeSystem;
 import com.yppowers.system.VfxSystem;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.damage.DamageSource;
@@ -24,6 +26,8 @@ import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Vec3d;
 
 import java.util.HashMap;
 import java.util.Iterator;
@@ -125,15 +129,27 @@ public final class TimeWarperPower extends Power {
             case PRIMARY -> isRealityForm(player)
                     ? cloneHandler.canSummon(player, false)
                     : cds.checkReady(player, CD_TIME_STOP, "Time Stop");
-            case SECONDARY -> isRealityForm(player)
-                    ? cloneHandler.canSummon(player, true)
-                    : cds.checkReady(player, CD_REWIND, "Time Warp Rewind");
+            case SECONDARY -> {
+                if (isRealityForm(player)) yield cloneHandler.canSummon(player, true);
+                var dim = player.getEntityWorld().getRegistryKey();
+                if (dim.equals(com.yppowers.power.teleportgambit.DomainManager.DOMAIN_KEY)
+                        || dim.equals(TimeDomainManager.TIME_DOMAIN_KEY)) {
+                    player.sendMessage(Text.literal("Time Warp Rewind cannot be used inside a pocket dimension.")
+                            .formatted(Formatting.RED), true);
+                    yield false;
+                }
+                yield cds.checkReady(player, CD_REWIND, "Time Warp Rewind");
+            }
             case ULTIMATE -> {
                 if (blackHoleHandler.isChargingOrActive(player.getUuid())) {
                     player.sendMessage(Text.literal("A Black Hole is already active.").formatted(Formatting.YELLOW), true);
                     yield false;
                 }
-                yield cds.checkReady(player, BlackHoleHandler.CD_BLACK_HOLE, "Black Hole");
+                if (!TestModeSystem.isEnabled(player.getUuid())
+                        && !cds.checkReady(player, BlackHoleHandler.CD_BLACK_HOLE, "Black Hole")) {
+                    yield false;
+                }
+                yield true;
             }
             case PRIMARY_ALT -> cds.checkReady(player, CD_FORM_SWITCH, "Form Switch");
             case SECONDARY_ALT -> {
@@ -219,18 +235,28 @@ public final class TimeWarperPower extends Power {
     }
 
     private void cancelTimeStop(MinecraftServer server, UUID casterId) {
-        if (activeTimeStops.remove(casterId) != null && activeTimeStops.isEmpty() && server != null) {
-            FreezeSystem.clearSource(FreezeSystem.Source.TIME_STOP, server);
+        if (activeTimeStops.remove(casterId) == null || server == null) return;
+        FreezeSystem.clearSource(FreezeSystem.Source.TIME_STOP, server);
+        for (Map.Entry<UUID, Integer> entry : activeTimeStops.entrySet()) {
+            ServerPlayerEntity caster = server.getPlayerManager().getPlayer(entry.getKey());
+            if (caster != null && caster.isAlive()) {
+                freezeEligibleAround(server, caster, entry.getValue());
+            }
         }
     }
 
     private void triggerGlobalRewind(ServerPlayerEntity caster) {
         MinecraftServer server = caster.getEntityWorld().getServer();
         if (server == null) return;
+        var casterDim = caster.getEntityWorld().getRegistryKey();
+        if (casterDim.equals(com.yppowers.power.teleportgambit.DomainManager.DOMAIN_KEY)
+                || casterDim.equals(TimeDomainManager.TIME_DOMAIN_KEY)) {
+            return;
+        }
         AllianceSystem alliances = AllianceSystem.get(server);
         int rewound = 0;
         for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
-            if (!p.isAlive() || p.isSpectator()) continue;
+            if (!p.isAlive() || p.isSpectator() || p.isCreative()) continue;
             var curDim = p.getEntityWorld().getRegistryKey();
             if (curDim.equals(com.yppowers.power.teleportgambit.DomainManager.DOMAIN_KEY)
                     || curDim.equals(TimeDomainManager.TIME_DOMAIN_KEY)) {
@@ -244,7 +270,12 @@ public final class TimeWarperPower extends Power {
             }
             ServerWorld dest = server.getWorld(snap.dimension());
             if (dest == null) continue;
-            p.teleport(dest, snap.x(), snap.y(), snap.z(), Set.of(), snap.yaw(), snap.pitch(), true);
+            Vec3d arrival = nudgeOutOfSolidBlocks(dest, p, snap.x(), snap.y(), snap.z());
+            p.stopRiding();
+            p.fallDistance = 0.0f;
+            p.setVelocity(Vec3d.ZERO);
+            ((EntityVelocityAccessor) p).invokeYppowersScheduleVelocityUpdate();
+            p.teleport(dest, arrival.x, arrival.y, arrival.z, Set.of(), snap.yaw(), snap.pitch(), true);
             FreezeSystem.updateAnchor(p);
             p.setHealth(Math.max(1.0f, Math.min(p.getMaxHealth(), snap.health())));
             if (p != caster && !alliances.isAlly(caster, p)) {
@@ -259,6 +290,20 @@ public final class TimeWarperPower extends Power {
             VfxSystem.playSound(world, caster.getEntityPos(), SoundEvents.BLOCK_END_PORTAL_SPAWN, SoundCategory.PLAYERS, 1.5f, 1.4f);
         }
         caster.sendMessage(Text.literal("TIME WARP! Rewound " + rewound + " player(s) 25 seconds.").formatted(Formatting.LIGHT_PURPLE, Formatting.BOLD), true);
+    }
+
+    private static Vec3d nudgeOutOfSolidBlocks(ServerWorld world, ServerPlayerEntity player, double x, double y, double z) {
+        double half = player.getWidth() / 2.0;
+        double height = player.getHeight();
+        for (int i = 0; i <= 16; i++) {
+            double ny = y + i;
+            if (ny > world.getTopYInclusive() + 1) break;
+            Box box = new Box(x - half, ny, z - half, x + half, ny + height, z + half);
+            if (world.getWorldBorder().contains(box) && world.isBlockSpaceEmpty(player, box)) {
+                return new Vec3d(x, ny, z);
+            }
+        }
+        return new Vec3d(x, y, z);
     }
 
     @Override
@@ -281,18 +326,21 @@ public final class TimeWarperPower extends Power {
         }
         if (tick % 20 == 0) rewindHistory.sweepStale(tick, 1200L);
 
+        boolean hadActiveTimeStops = !activeTimeStops.isEmpty();
         if (com.yppowers.system.GraceSystem.isActive(server)) {
             if (!activeTimeStops.isEmpty()) {
                 activeTimeStops.clear();
                 FreezeSystem.clearSource(FreezeSystem.Source.TIME_STOP, server);
             }
         } else {
+            boolean casterEnded = false;
             Iterator<Map.Entry<UUID, Integer>> it = activeTimeStops.entrySet().iterator();
             while (it.hasNext()) {
                 Map.Entry<UUID, Integer> entry = it.next();
                 int next = entry.getValue() - 1;
                 if (next <= 0) {
                     it.remove();
+                    casterEnded = true;
                 } else {
                     entry.setValue(next);
                     if (next % 5 == 0) {
@@ -301,12 +349,24 @@ public final class TimeWarperPower extends Power {
                             freezeEligibleAround(server, caster, next);
                         } else {
                             it.remove();
+                            casterEnded = true;
                         }
                     }
                 }
             }
             if (activeTimeStops.isEmpty()) {
+                if (hadActiveTimeStops) {
+                    FreezeSystem.clearSource(FreezeSystem.Source.TIME_STOP, server);
+                }
+            } else if (casterEnded) {
+                // Recompute coverage from remaining casters only; clear and refreeze with their remaining durations.
                 FreezeSystem.clearSource(FreezeSystem.Source.TIME_STOP, server);
+                for (Map.Entry<UUID, Integer> entry : activeTimeStops.entrySet()) {
+                    ServerPlayerEntity caster = server.getPlayerManager().getPlayer(entry.getKey());
+                    if (caster != null && caster.isAlive()) {
+                        freezeEligibleAround(server, caster, entry.getValue());
+                    }
+                }
             }
         }
 
@@ -327,6 +387,16 @@ public final class TimeWarperPower extends Power {
     @Override
     public void onJoin(ServerPlayerEntity player) {
         cloneHandler.restoreClones(player);
+    }
+
+    @Override
+    public void onAnyPlayerJoin(ServerPlayerEntity player) {
+        if (!TimeDomainManager.isInTimeDomain(player)) return;
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server == null) return;
+        if (!PlayerDataStore.get(server).hasPower(player, PowerId.TIME_WARPER)) {
+            TimeDomainManager.exitDomain(player, server);
+        }
     }
 
     @Override
@@ -361,6 +431,15 @@ public final class TimeWarperPower extends Power {
         if (TimeDomainManager.isInTimeDomain(player) && server != null) {
             TimeDomainManager.exitDomain(player, server);
         }
+    }
+
+    @Override
+    public void onServerStopping(MinecraftServer server) {
+        if (server == null) return;
+        for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
+            cloneHandler.suspendClones(p);
+        }
+        cloneHandler.discardRemainingClones(server);
     }
 
     @Override

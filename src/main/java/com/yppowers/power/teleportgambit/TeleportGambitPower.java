@@ -13,22 +13,32 @@ import com.yppowers.system.CooldownSystem;
 import com.yppowers.system.TempBlockSystem;
 import com.yppowers.system.TestModeSystem;
 import com.yppowers.system.VfxSystem;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
+import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
+import net.minecraft.item.BlockItem;
+import net.minecraft.item.FluidModificationItem;
+import net.minecraft.item.ItemStack;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.RegistryKeys;
 import net.minecraft.registry.entry.RegistryEntryList;
+import net.minecraft.registry.tag.FluidTags;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
+import net.minecraft.util.ActionResult;
 import net.minecraft.util.Formatting;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.Heightmap;
+import net.minecraft.world.World;
 import net.minecraft.world.gen.structure.Structure;
 
 import java.util.HashMap;
@@ -41,12 +51,45 @@ public final class TeleportGambitPower extends Power {
     private static final String CD_GATEWAY = "teleport_gambit_gateway";
     private static final String CD_RANDOM_PORTAL = "teleport_gambit_random_portal";
     private static final String CD_STRUCTURE_SEARCH = "teleport_gambit_structure_search";
+    private static final int SEARCH_FAILURE_COOLDOWN_TICKS = 20 * 30;
 
     private record ActiveGateway(ServerWorld world, BlockPos pos, Vec3d lookDir, int expiresAtTick) {}
 
     private final Map<UUID, ActiveGateway> activeGateways = new HashMap<>();
     private final DomainManager domainManager = new DomainManager();
     private final RandomPortalManager randomPortalManager = new RandomPortalManager();
+
+    public TeleportGambitPower() {
+        UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
+            if (world.isClient() || !(player instanceof ServerPlayerEntity sp) || world.getServer() == null) {
+                return ActionResult.PASS;
+            }
+            if (!world.getRegistryKey().equals(DomainManager.DOMAIN_KEY)) return ActionResult.PASS;
+            if (isBlockOrFluidPlacement(sp.getStackInHand(hand))) {
+                sp.sendMessage(Text.literal("Block and fluid placement is disabled inside the Pocket Domain.")
+                        .formatted(Formatting.RED), true);
+                return ActionResult.FAIL;
+            }
+            return ActionResult.PASS;
+        });
+        UseItemCallback.EVENT.register((player, world, hand) -> {
+            if (world.isClient() || !(player instanceof ServerPlayerEntity sp) || world.getServer() == null) {
+                return ActionResult.PASS;
+            }
+            if (!world.getRegistryKey().equals(DomainManager.DOMAIN_KEY)) return ActionResult.PASS;
+            if (isBlockOrFluidPlacement(sp.getStackInHand(hand))) {
+                sp.sendMessage(Text.literal("Block and fluid placement is disabled inside the Pocket Domain.")
+                        .formatted(Formatting.RED), true);
+                return ActionResult.FAIL;
+            }
+            return ActionResult.PASS;
+        });
+    }
+
+    private static boolean isBlockOrFluidPlacement(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        return stack.getItem() instanceof BlockItem || stack.getItem() instanceof FluidModificationItem;
+    }
 
     @Override
     public PowerId id() {
@@ -88,19 +131,34 @@ public final class TeleportGambitPower extends Power {
             player.sendMessage(Text.literal("Unknown structure: " + id).formatted(Formatting.RED), true);
             return;
         }
+        if (world.getChunkManager().getStructurePlacementCalculator().getPlacements(entryOpt.get()).isEmpty()) {
+            applySearchFailureCooldown(cds, player);
+            player.sendMessage(Text.literal("That structure cannot generate in this dimension.").formatted(Formatting.RED), true);
+            return;
+        }
         cds.set(player.getUuid(), CD_STRUCTURE_SEARCH, YPConfig.get().awakenings.gambitStructureSearchCooldownTicks);
         var found = world.getChunkManager().getChunkGenerator().locateStructure(
                 world, RegistryEntryList.of(entryOpt.get()), player.getBlockPos(),
                 YPConfig.get().awakenings.gambitStructureSearchChunks, false);
         if (found == null) {
+            applySearchFailureCooldown(cds, player);
             player.sendMessage(Text.literal("No " + id.getPath() + " found in this dimension.").formatted(Formatting.YELLOW), true);
             return;
         }
-        BlockPos dest = RandomPortalManager.safeArrival(world, found.getFirst().getX(), found.getFirst().getZ());
+        BlockPos foundPos = found.getFirst();
+        if (!world.getWorldBorder().contains(foundPos)) {
+            applySearchFailureCooldown(cds, player);
+            player.sendMessage(Text.literal("No " + id.getPath() + " inside the world border.").formatted(Formatting.YELLOW), true);
+            return;
+        }
+        BlockPos dest = safeStructureArrival(world, foundPos.getX(), foundPos.getZ(), id.getPath());
         if (dest == null || !world.getWorldBorder().contains(dest)) {
+            applySearchFailureCooldown(cds, player);
             player.sendMessage(Text.literal("No safe landing near " + id.getPath() + ".").formatted(Formatting.YELLOW), true);
             return;
         }
+        player.stopRiding();
+        player.fallDistance = 0.0f;
         player.requestTeleport(dest.getX() + 0.5, dest.getY(), dest.getZ() + 0.5);
         player.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOW_FALLING, 80, 0));
         if (!TestModeSystem.isEnabled(player.getUuid())) {
@@ -109,6 +167,39 @@ public final class TeleportGambitPower extends Power {
         VfxSystem.shockwave(world, ParticleTypes.PORTAL, ParticleTypes.END_ROD, Vec3d.ofCenter(dest), 4.0, 32);
         VfxSystem.playSound(world, Vec3d.ofCenter(dest), SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.PLAYERS, 1.3f, 0.9f);
         player.sendMessage(Text.literal("Warped to " + id.getPath() + "!").formatted(Formatting.AQUA, Formatting.BOLD), true);
+    }
+
+    private static void applySearchFailureCooldown(CooldownSystem cds, ServerPlayerEntity player) {
+        if (TestModeSystem.isEnabled(player.getUuid())) return;
+        int ticks = Math.max(YPConfig.get().awakenings.gambitStructureSearchCooldownTicks, SEARCH_FAILURE_COOLDOWN_TICKS);
+        cds.set(player.getUuid(), CD_STRUCTURE_SEARCH, ticks);
+    }
+
+    private static boolean isOceanStructure(String path) {
+        return path != null && (path.contains("monument") || path.contains("ocean_ruin")
+                || path.contains("shipwreck") || path.contains("buried_treasure"));
+    }
+
+    private static BlockPos safeStructureArrival(ServerWorld world, int x, int z, String structurePath) {
+        BlockPos dry = RandomPortalManager.safeArrival(world, x, z);
+        if (dry != null) return dry;
+        if (!isOceanStructure(structurePath) || world.getRegistryKey() == World.NETHER) return null;
+        world.getChunk(x >> 4, z >> 4);
+        int topY = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z);
+        int minY = Math.max(world.getBottomY() + 1, topY - 64);
+        for (int y = Math.min(world.getTopYInclusive() - 2, topY + 4); y >= minY; y--) {
+            BlockPos feet = new BlockPos(x, y, z);
+            BlockPos head = feet.up();
+            BlockPos below = feet.down();
+            BlockState atFeet = world.getBlockState(feet);
+            BlockState atHead = world.getBlockState(head);
+            if (atFeet.isAir() && atHead.isAir()
+                    && atFeet.getFluidState().isEmpty() && atHead.getFluidState().isEmpty()
+                    && world.getBlockState(below).getFluidState().isIn(FluidTags.WATER)) {
+                return feet;
+            }
+        }
+        return null;
     }
 
     @Override
@@ -177,15 +268,14 @@ public final class TeleportGambitPower extends Power {
 
     private static BlockPos resolveGatewayPos(ServerPlayerEntity player, ServerWorld world) {
         Vec3d look = CombatUtil.safeLook(player);
-        BlockPos portalPos = BlockPos.ofFloored(player.getEntityPos().add(look.x * 2.0, 0.0, look.z * 2.0));
-        if (!world.getBlockState(portalPos).isAir()) portalPos = portalPos.up();
-        return portalPos;
+        return BlockPos.ofFloored(player.getEntityPos().add(look.x * 2.0, 0.0, look.z * 2.0));
     }
 
     private static boolean canOpenGateway(ServerPlayerEntity player) {
         if (!(player.getEntityWorld() instanceof ServerWorld world)) return false;
         BlockPos portalPos = resolveGatewayPos(player, world);
-        if (!com.yppowers.power.timewarper.TimeDomainManager.mayModifyBlock(world, portalPos)
+        if (!world.getBlockState(portalPos).isAir()
+                || !com.yppowers.power.timewarper.TimeDomainManager.mayModifyBlock(world, portalPos)
                 || TempBlockSystem.isProtectedBlock(world, portalPos, world.getBlockState(portalPos))) {
             player.sendMessage(Text.literal("Cannot place Gateway here!").formatted(Formatting.RED), true);
             return false;
@@ -265,6 +355,12 @@ public final class TeleportGambitPower extends Power {
 
     @Override
     public void onServerTick(MinecraftServer server) {
+        if (com.yppowers.system.GraceSystem.isActive(server) && !activeGateways.isEmpty()) {
+            for (ActiveGateway gw : activeGateways.values()) {
+                TempBlockSystem.restoreNow(gw.world(), gw.pos());
+            }
+            activeGateways.clear();
+        }
         domainManager.serverTick(server);
         randomPortalManager.serverTick(server);
     }
@@ -293,7 +389,10 @@ public final class TeleportGambitPower extends Power {
 
     @Override
     public void onDisconnect(ServerPlayerEntity player) {
-        activeGateways.remove(player.getUuid());
+        ActiveGateway gw = activeGateways.remove(player.getUuid());
+        if (gw != null) TempBlockSystem.restoreNow(gw.world(), gw.pos());
+        MinecraftServer server = player.getEntityWorld().getServer();
+        if (server != null) domainManager.cancelOwnerSession(server, player.getUuid());
     }
 
     @Override
@@ -312,6 +411,7 @@ public final class TeleportGambitPower extends Power {
 
     @Override
     public void onServerStopped(MinecraftServer server) {
+        domainManager.shutdown(server);
         randomPortalManager.clearAll();
         activeGateways.clear();
     }

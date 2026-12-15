@@ -127,6 +127,10 @@ public final class StickOfDeletionPower extends Power {
 
         Vec3d pPos = player.getEntityPos();
         Vec3d tPos = best.getEntityPos();
+        player.stopRiding();
+        best.stopRiding();
+        player.fallDistance = 0.0f;
+        best.fallDistance = 0.0f;
         player.requestTeleport(tPos.x, tPos.y, tPos.z);
         best.requestTeleport(pPos.x, pPos.y, pPos.z);
         RitualSystem.tagEntityCredit(player, PowerId.DELETION, "deletion_kills", best, 140);
@@ -176,6 +180,7 @@ public final class StickOfDeletionPower extends Power {
 
     @Override
     public void onPlayerTick(ServerPlayerEntity player) {
+        if (!player.isAlive() || player.isSpectator()) return;
         Map<UUID, Integer> tracked = launchedTargets.get(player.getUuid());
         if (tracked == null || tracked.isEmpty()) return;
         if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
@@ -194,14 +199,15 @@ public final class StickOfDeletionPower extends Power {
                 it.remove();
                 continue;
             }
-            if (target.horizontalCollision) {
+            int elapsed = entry.getValue();
+            if (elapsed >= 2 && target.horizontalCollision) {
                 target.damage(world, world.getDamageSources().indirectMagic(player, player), impactDmg);
                 VfxSystem.flash(world, target.getEntityPos().add(0, 1.0, 0));
                 VfxSystem.playSound(world, target.getEntityPos(), SoundEvents.ENTITY_GENERIC_EXPLODE.value(), SoundCategory.BLOCKS, 1.0f, 1.0f);
                 it.remove();
                 continue;
             }
-            int next = entry.getValue() + 1;
+            int next = elapsed + 1;
             if (next > 60) it.remove();
             else entry.setValue(next);
         }
@@ -210,6 +216,11 @@ public final class StickOfDeletionPower extends Power {
 
     @Override
     public void onDisconnect(ServerPlayerEntity player) {
+        launchedTargets.remove(player.getUuid());
+    }
+
+    @Override
+    public void onDeath(ServerPlayerEntity player) {
         launchedTargets.remove(player.getUuid());
     }
 

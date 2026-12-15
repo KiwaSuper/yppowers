@@ -12,12 +12,14 @@ import com.yppowers.progression.RitualSystem;
 import com.yppowers.system.AllianceSystem;
 import com.yppowers.system.CombatUtil;
 import com.yppowers.system.CooldownSystem;
+import com.yppowers.system.GraceSystem;
 import com.yppowers.system.SoulboundItemSystem;
 import com.yppowers.system.VfxSystem;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.decoration.ArmorStandEntity;
 import net.minecraft.entity.mob.WardenEntity;
 import net.minecraft.entity.projectile.ProjectileEntity;
 import net.minecraft.item.ItemStack;
@@ -161,6 +163,10 @@ public final class DivinityShieldPower extends Power {
     }
 
     private void releaseStoredBurst(ServerPlayerEntity player) {
+        if (!player.isAlive() || player.isSpectator()) {
+            storedReflectDamage.remove(player.getUuid());
+            return;
+        }
         Double stored = storedReflectDamage.remove(player.getUuid());
         if (stored == null || stored <= 0.5 || !(player.getEntityWorld() instanceof ServerWorld world)) return;
         float cap = world.getServer() != null && AwakeningSystem.isAwakened(world.getServer(), player.getUuid(), PowerId.DIVINITY) ? 18.0f : 14.0f;
@@ -195,19 +201,23 @@ public final class DivinityShieldPower extends Power {
         }
         MinecraftServer server = player.getEntityWorld().getServer();
         boolean awakened = server != null && AwakeningSystem.isAwakened(server, player.getUuid(), PowerId.DIVINITY);
-        double ratio = Math.max(YPConfig.get().powers.divinity.damageReflectRatio, awakened ? 0.40 : 0.0);
+        PowerConfigs.Divinity cfg = YPConfig.get().powers.divinity;
+        double ratio = cfg.damageReflectRatio;
+        if (ratio > 0.0 && awakened) {
+            ratio = Math.max(ratio, 0.40);
+        }
         if (activeDomeTicks.containsKey(player.getUuid())) {
             double storeCap = awakened ? 18.0 : 14.0;
             storedReflectDamage.merge(player.getUuid(), (double) mitigatedAmount * 0.5, (a, b) -> Math.min(storeCap, a + b));
         }
         if (ratio > 0.0 && source.getAttacker() instanceof LivingEntity attacker
                 && CombatUtil.canHarm(player, attacker)
-                && player.getEntityWorld() instanceof ServerWorld world) {
+                && attacker.getEntityWorld() instanceof ServerWorld attackerWorld) {
             float reflect = (float) (mitigatedAmount * ratio);
             if (reflect > 0.05f) {
                 REFLECTING.set(Boolean.TRUE);
                 try {
-                    attacker.damage(world, world.getDamageSources().thorns(player), reflect);
+                    attacker.damage(attackerWorld, attackerWorld.getDamageSources().thorns(player), reflect);
                 } finally {
                     REFLECTING.set(Boolean.FALSE);
                 }
@@ -219,8 +229,9 @@ public final class DivinityShieldPower extends Power {
     @Override
     public boolean blocksEntityMovement(Entity entity, Vec3d movement) {
         if (activeDomeTicks.isEmpty() || entity == null || movement == null || entity.isSpectator()) return false;
+        if (entity instanceof ArmorStandEntity) return false;
         if (!(entity.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return false;
-        if (com.yppowers.system.GraceSystem.isActive(world.getServer())) return false;
+        if (GraceSystem.isActive(world.getServer())) return false;
         AllianceSystem alliances = AllianceSystem.get(world.getServer());
         int baseRadius = YPConfig.get().powers.divinity.healRadius;
         Vec3d from = entity.getEntityPos();
@@ -228,10 +239,14 @@ public final class DivinityShieldPower extends Power {
 
         for (ServerPlayerEntity holder : world.getServer().getPlayerManager().getPlayerList()) {
             if (!activeDomeTicks.containsKey(holder.getUuid()) || holder.getEntityWorld() != world) continue;
+            if (!holder.isAlive() || holder.isSpectator()) continue;
             if (entity == holder || (entity instanceof ServerPlayerEntity p && alliances.isAlly(holder, p))) continue;
             if (CombatUtil.isFriendlyMinion(holder, entity)) continue;
-            if (entity instanceof ProjectileEntity proj && proj.getOwner() instanceof ServerPlayerEntity owner
-                    && alliances.isAlly(holder, owner)) continue;
+            if (entity instanceof ProjectileEntity proj) {
+                Entity projOwner = proj.getOwner();
+                if (projOwner instanceof ServerPlayerEntity owner && alliances.isAlly(holder, owner)) continue;
+                if (CombatUtil.isFriendlyMinion(holder, projOwner)) continue;
+            }
 
             int radius = baseRadius + (AwakeningSystem.isAwakened(world.getServer(), holder.getUuid(), PowerId.DIVINITY) ? 2 : 0);
             double r = radius + Math.max(0.0, entity.getWidth() * 0.5);
@@ -247,9 +262,12 @@ public final class DivinityShieldPower extends Power {
         if (activeDomeTicks.isEmpty() || hitResult.getType() != HitResult.Type.ENTITY) return false;
         Entity target = ((EntityHitResult) hitResult).getEntity();
         if (!(target instanceof ServerPlayerEntity holder) || !activeDomeTicks.containsKey(holder.getUuid())) return false;
+        if (!holder.isAlive() || holder.isSpectator()) return false;
         if (projectile.getOwner() == holder) return false;
+        if (CombatUtil.isFriendlyMinion(holder, projectile.getOwner())) return false;
         MinecraftServer server = holder.getEntityWorld().getServer();
-        if (server != null && projectile.getOwner() instanceof ServerPlayerEntity owner
+        if (server == null || GraceSystem.isActive(server)) return false;
+        if (projectile.getOwner() instanceof ServerPlayerEntity owner
                 && AllianceSystem.get(server).isAlly(holder, owner)) {
             return false;
         }
@@ -264,8 +282,14 @@ public final class DivinityShieldPower extends Power {
         Integer remaining = activeDomeTicks.get(uuid);
         if (remaining == null) return;
         if (!(player.getEntityWorld() instanceof ServerWorld world) || world.getServer() == null) return;
+        if (!player.isAlive() || player.isSpectator()) {
+            activeDomeTicks.remove(uuid);
+            animClock.remove(uuid);
+            storedReflectDamage.remove(uuid);
+            return;
+        }
 
-        if (com.yppowers.system.GraceSystem.isActive(world.getServer())) {
+        if (GraceSystem.isActive(world.getServer())) {
             activeDomeTicks.remove(uuid);
             storedReflectDamage.remove(uuid);
             return;
@@ -288,7 +312,8 @@ public final class DivinityShieldPower extends Power {
         // Heal allies every 20 ticks
         if (tick % 20 == 0) {
             for (ServerPlayerEntity ally : world.getEntitiesByClass(ServerPlayerEntity.class, area,
-                    p -> alliances.isAlly(player, p) && player.squaredDistanceTo(p) <= radius * radius)) {
+                    p -> p.isAlive() && !p.isSpectator()
+                            && alliances.isAlly(player, p) && player.squaredDistanceTo(p) <= radius * radius)) {
                 ally.heal((float) cfg.healAmount);
                 VfxSystem.burst(world, ParticleTypes.HEART, ally.getEntityPos().add(0, 1.0, 0), 2, 0.4, 0.05);
             }
@@ -296,14 +321,15 @@ public final class DivinityShieldPower extends Power {
 
         // Push back hostile entities & deflect projectiles inside dome
         for (Entity e : world.getOtherEntities(player, area)) {
-            if (e.isSpectator()) continue;
-            if (e instanceof ServerPlayerEntity sp && alliances.isAlly(player, sp)) continue;
-            if (CombatUtil.isFriendlyMinion(player, e)) continue;
+            if (e.isSpectator() || e instanceof ArmorStandEntity) continue;
+            if (!(e instanceof ProjectileEntity) && !CombatUtil.canHarm(player, e)) continue;
             double dist = e.getEntityPos().distanceTo(player.getEntityPos());
             if (dist >= radius) continue;
 
             if (e instanceof ProjectileEntity proj) {
-                if (proj.getOwner() instanceof ServerPlayerEntity owner && alliances.isAlly(player, owner)) continue;
+                Entity projOwner = proj.getOwner();
+                if (projOwner instanceof ServerPlayerEntity owner && alliances.isAlly(player, owner)) continue;
+                if (CombatUtil.isFriendlyMinion(player, projOwner)) continue;
                 Vec3d out = proj.getEntityPos().subtract(player.getEntityPos()).normalize().multiply(1.4);
                 proj.setVelocity(out);
                 ((EntityVelocityAccessor) proj).invokeYppowersScheduleVelocityUpdate();

@@ -34,6 +34,9 @@ public final class RitualConfig {
         deletionSwapKillGoal = ConfigMath.clamp(deletionSwapKillGoal, 1, 500, 5);
         fireGodPotionTrialSeconds = ConfigMath.clamp(fireGodPotionTrialSeconds, 5, 600, 60);
         fireGodLavaTrialSeconds = ConfigMath.clamp(fireGodLavaTrialSeconds, 5, 300, 30);
+        if (fireGodLavaTrialSeconds > fireGodPotionTrialSeconds) {
+            fireGodLavaTrialSeconds = fireGodPotionTrialSeconds;
+        }
         iceEmperorFreezeKillGoal = ConfigMath.clamp(iceEmperorFreezeKillGoal, 1, 500, 10);
         thorLightningKillGoal = ConfigMath.clamp(thorLightningKillGoal, 1, 500, 10);
         falloutMinionKillGoal = ConfigMath.clamp(falloutMinionKillGoal, 1, 500, 15);

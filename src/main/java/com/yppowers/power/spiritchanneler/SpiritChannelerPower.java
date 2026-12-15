@@ -11,6 +11,7 @@ import com.yppowers.mixin.EntityVelocityAccessor;
 import com.yppowers.network.YPNetworking;
 import com.yppowers.progression.AwakeningSystem;
 import com.yppowers.progression.RitualSystem;
+import com.yppowers.system.AllianceSystem;
 import com.yppowers.system.CombatUtil;
 import com.yppowers.system.CooldownSystem;
 import com.yppowers.system.EnergySystem;
@@ -219,7 +220,25 @@ public final class SpiritChannelerPower extends Power {
             case "WRAITH" -> 18.0;
             default -> 30.0;
         };
-        mob.refreshPositionAndAngles(player.getX() + 1.0, player.getY(), player.getZ() + 1.0, player.getYaw(), 0.0f);
+        double spawnX = player.getX();
+        double spawnY = player.getY();
+        double spawnZ = player.getZ();
+        double[][] offsets = {
+                {0.0, 0.0}, {1.0, 0.0}, {-1.0, 0.0}, {0.0, 1.0}, {0.0, -1.0},
+                {1.0, 1.0}, {1.0, -1.0}, {-1.0, 1.0}, {-1.0, -1.0}
+        };
+        for (double[] offset : offsets) {
+            double cx = player.getX() + offset[0];
+            double cz = player.getZ() + offset[1];
+            var box = mob.getDimensions(mob.getPose()).getBoxAt(cx, player.getY(), cz);
+            if (world.isBlockSpaceEmpty(mob, box)) {
+                spawnX = cx;
+                spawnY = player.getY();
+                spawnZ = cz;
+                break;
+            }
+        }
+        mob.refreshPositionAndAngles(spawnX, spawnY, spawnZ, player.getYaw(), 0.0f);
         mob.setCustomName(Text.literal(form + " Spirit · " + player.getName().getString()).formatted(Formatting.LIGHT_PURPLE));
         mob.setCustomNameVisible(true);
         mob.setPersistent();
@@ -302,9 +321,12 @@ public final class SpiritChannelerPower extends Power {
         if (lowEnergy) {
             energy.drainAll(player);
             YPNetworking.sendHudWarning(player, "ARE YOU SURE?", 80);
-            // Broad hazardous knockback affecting everyone including caster and allies
+            // Broad hazardous knockback affecting everyone including caster and allies (except Creative/disguises)
             Box box = player.getBoundingBox().expand(cfg.restlessShadowsRadius);
-            for (LivingEntity e : world.getEntitiesByClass(LivingEntity.class, box, le -> le.isAlive() && !le.isSpectator())) {
+            for (LivingEntity e : world.getEntitiesByClass(LivingEntity.class, box,
+                    le -> le.isAlive() && !le.isSpectator()
+                            && !(le instanceof ServerPlayerEntity sp && sp.isCreative())
+                            && !le.getCommandTags().contains(com.yppowers.power.shadowarcher.ShadowArcherPower.DISGUISE_TAG))) {
                 Vec3d out = e.getEntityPos().subtract(player.getEntityPos());
                 out = out.lengthSquared() < 1.0e-4 ? new Vec3d(0, 1, 0) : out.normalize();
                 e.setVelocity(out.x * 1.8, 0.75, out.z * 1.8);
@@ -342,6 +364,7 @@ public final class SpiritChannelerPower extends Power {
     public void onServerTick(MinecraftServer server) {
         if (server == null || server.getTicks() % 20 != 0) return;
         PowerConfigs.SpiritChanneler cfg = YPConfig.get().powers.spiritChanneler;
+        AllianceSystem alliances = AllianceSystem.get(server);
         for (ServerWorld world : server.getWorlds()) {
             for (var entity : world.iterateEntities()) {
                 if (!(entity instanceof MobEntity shadow) || !shadow.isAlive()) continue;
@@ -353,8 +376,13 @@ public final class SpiritChannelerPower extends Power {
                     ServerPlayerEntity owner = ownerId == null ? null : server.getPlayerManager().getPlayer(ownerId);
                     boolean rogue = SummonSystem.isRogue(shadow);
                     Box box = shadow.getBoundingBox().expand(cfg.restlessShadowsDarknessRadius);
-                    for (ServerPlayerEntity sp : world.getEntitiesByClass(ServerPlayerEntity.class, box,
-                            p -> !p.isSpectator() && (rogue || owner == null || CombatUtil.canHarm(owner, p)))) {
+                    for (ServerPlayerEntity sp : world.getEntitiesByClass(ServerPlayerEntity.class, box, p -> {
+                        if (!p.isAlive() || p.isSpectator() || p.isCreative()) return false;
+                        if (ownerId != null && ownerId.equals(p.getUuid())) return false;
+                        if (rogue) return true;
+                        if (owner != null) return CombatUtil.canHarm(owner, p);
+                        return ownerId == null || !alliances.areAllied(ownerId, p.getUuid());
+                    })) {
                         sp.addStatusEffect(new StatusEffectInstance(StatusEffects.DARKNESS, cfg.restlessShadowsDarknessTicks, 0, false, false));
                     }
                 }
@@ -363,11 +391,32 @@ public final class SpiritChannelerPower extends Power {
     }
 
     @Override
+    public void onDisconnect(ServerPlayerEntity player) {
+        selectedForm.remove(player.getUuid());
+    }
+
+    @Override
     public void onRemove(ServerPlayerEntity player) {
+        selectedForm.remove(player.getUuid());
         MinecraftServer server = player.getEntityWorld().getServer();
         if (server != null) {
             SummonSystem.discardCategory(server, player.getUuid(), CAT_SPIRIT);
             SummonSystem.discardCategory(server, player.getUuid(), CAT_SHADOW);
+        }
+    }
+
+    @Override
+    public void onServerStopping(MinecraftServer server) {
+        selectedForm.clear();
+        if (server == null) return;
+        for (ServerWorld world : server.getWorlds()) {
+            for (var entity : world.iterateEntities()) {
+                if (!(entity instanceof MobEntity mob)) continue;
+                if (SummonSystem.hasCategory(mob, CAT_SPIRIT) || SummonSystem.hasCategory(mob, CAT_SHADOW)) {
+                    SummonSystem.untrack(mob.getUuid());
+                    if (!mob.isRemoved()) mob.discard();
+                }
+            }
         }
     }
 

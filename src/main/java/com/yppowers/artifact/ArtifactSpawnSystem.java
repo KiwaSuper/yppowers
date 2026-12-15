@@ -168,6 +168,15 @@ public final class ArtifactSpawnSystem {
         enforcePlayerInventories(server, store);
 
         if (!cfg.autoSpawnEnabled) return;
+        long defaultDelay = cfg.respawnDelayMinutes * 60L * 20L;
+        if (!store.grimoireActive && store.grimoireNextSpawnTick < 0) {
+            store.grimoireNextSpawnTick = now + defaultDelay;
+            store.markDirty();
+        }
+        if (!store.gauntletActive && store.gauntletNextSpawnTick < 0) {
+            store.gauntletNextSpawnTick = now + defaultDelay;
+            store.markDirty();
+        }
         if (!store.grimoireActive && store.grimoireNextSpawnTick >= 0 && now >= store.grimoireNextSpawnTick) {
             spawnArtifactInWorld(server, true);
         }
@@ -183,28 +192,57 @@ public final class ArtifactSpawnSystem {
         ArtifactStore store = ArtifactStore.get(server);
 
         double angle = overworld.random.nextDouble() * Math.PI * 2.0;
-        int radius = cfg.spawnRadiusMin + overworld.random.nextInt(Math.max(1, cfg.spawnRadiusMax - cfg.spawnRadiusMin));
-        int x = (int) Math.round(Math.cos(angle) * radius);
-        int z = (int) Math.round(Math.sin(angle) * radius);
+        int minR = Math.max(1, cfg.spawnRadiusMin);
+        int maxR = Math.max(minR, cfg.spawnRadiusMax);
+        int radius = minR + overworld.random.nextInt(maxR - minR + 1);
+        double rawX = Math.cos(angle) * radius;
+        double rawZ = Math.sin(angle) * radius;
+
+        var border = overworld.getWorldBorder();
+        final double margin = 16.0;
+        double minX = border.getBoundWest() + margin;
+        double maxX = border.getBoundEast() - margin;
+        double minZ = border.getBoundNorth() + margin;
+        double maxZ = border.getBoundSouth() - margin;
+        int x;
+        int z;
+        if (minX <= maxX) {
+            x = (int) Math.floor(Math.max(minX, Math.min(maxX, rawX)));
+        } else {
+            x = (int) Math.floor(border.getCenterX());
+        }
+        if (minZ <= maxZ) {
+            z = (int) Math.floor(Math.max(minZ, Math.min(maxZ, rawZ)));
+        } else {
+            z = (int) Math.floor(border.getCenterZ());
+        }
+        if (!border.contains(x + 0.5, 0.0, z + 0.5)) {
+            BlockPos clamped = border.clampFloored(x + 0.5, 0.0, z + 0.5);
+            x = clamped.getX();
+            z = clamped.getZ();
+        }
 
         overworld.getChunk(x >> 4, z >> 4);
         int y = Math.max(overworld.getBottomY() + 10, overworld.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z));
+        y = Math.min(y, overworld.getTopYInclusive() - 3);
         BlockPos pos = new BlockPos(x, y, z);
 
         if (isGrimoire) {
-            store.grimoireGeneration++;
+            int nextGen = store.grimoireGeneration + 1;
+            if (!placeGrimoirePedestal(overworld, pos, nextGen)) return null;
+            store.grimoireGeneration = nextGen;
             store.grimoireActive = true;
             store.grimoireLastPos = pos;
             store.grimoireNextSpawnTick = -1L;
-            placeGrimoirePedestal(overworld, pos, store.grimoireGeneration);
             broadcast(server, Text.literal("The Grimoire of Light has manifested at (" + x + ", " + y + ", " + z + ")!")
                     .formatted(Formatting.YELLOW, Formatting.BOLD));
         } else {
-            store.gauntletGeneration++;
+            int nextGen = store.gauntletGeneration + 1;
+            if (!placeGauntletVault(overworld, pos, nextGen)) return null;
+            store.gauntletGeneration = nextGen;
             store.gauntletActive = true;
             store.gauntletLastPos = pos;
             store.gauntletNextSpawnTick = -1L;
-            placeGauntletVault(overworld, pos, store.gauntletGeneration);
             broadcast(server, Text.literal("The Gauntlet of Darkness vault has surfaced at (" + x + ", " + y + ", " + z + ")!")
                     .formatted(Formatting.DARK_PURPLE, Formatting.BOLD));
         }
@@ -246,7 +284,7 @@ public final class ArtifactSpawnSystem {
         store.markDirty();
     }
 
-    private static void placeGrimoirePedestal(ServerWorld world, BlockPos center, int generation) {
+    private static boolean placeGrimoirePedestal(ServerWorld world, BlockPos center, int generation) {
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
                 world.setBlockState(center.add(dx, -1, dz),
@@ -257,15 +295,15 @@ public final class ArtifactSpawnSystem {
         }
         world.setBlockState(center, Blocks.CHEST.getDefaultState());
         BlockEntity be = world.getBlockEntity(center);
-        if (be instanceof ChestBlockEntity chest) {
-            chest.setStack(13, createGrimoire(generation));
-            chest.markDirty();
-        }
+        if (!(be instanceof ChestBlockEntity chest)) return false;
+        chest.setStack(13, createGrimoire(generation));
+        chest.markDirty();
         VfxSystem.lightPillar(world, ParticleTypes.END_ROD, Vec3d.ofCenter(center), 24.0, 32);
         VfxSystem.playSound(world, Vec3d.ofCenter(center), SoundEvents.BLOCK_BEACON_ACTIVATE, SoundCategory.BLOCKS, 1.5f, 1.2f);
+        return true;
     }
 
-    private static void placeGauntletVault(ServerWorld world, BlockPos center, int generation) {
+    private static boolean placeGauntletVault(ServerWorld world, BlockPos center, int generation) {
         for (int dx = -2; dx <= 2; dx++) {
             for (int dz = -2; dz <= 2; dz++) {
                 boolean rim = Math.abs(dx) == 2 || Math.abs(dz) == 2;
@@ -278,12 +316,12 @@ public final class ArtifactSpawnSystem {
         }
         world.setBlockState(center, Blocks.CHEST.getDefaultState());
         BlockEntity be = world.getBlockEntity(center);
-        if (be instanceof ChestBlockEntity chest) {
-            chest.setStack(13, createGauntlet(generation));
-            chest.markDirty();
-        }
+        if (!(be instanceof ChestBlockEntity chest)) return false;
+        chest.setStack(13, createGauntlet(generation));
+        chest.markDirty();
         VfxSystem.lightPillar(world, ParticleTypes.PORTAL, Vec3d.ofCenter(center), 24.0, 32);
         VfxSystem.playSound(world, Vec3d.ofCenter(center), SoundEvents.ENTITY_WITHER_SPAWN, SoundCategory.BLOCKS, 1.2f, 0.7f);
+        return true;
     }
 
     private static void enforcePlayerInventories(MinecraftServer server, ArtifactStore store) {

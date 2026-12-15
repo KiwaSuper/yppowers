@@ -26,8 +26,21 @@ import java.util.UUID;
  */
 public final class CombatTagSystem {
     private static final Map<UUID, Integer> TAGS = new HashMap<>();
+    private static volatile boolean serverStopping = false;
 
     private CombatTagSystem() {}
+
+    public static void markServerStopping() {
+        serverStopping = true;
+    }
+
+    public static void markServerStarted() {
+        serverStopping = false;
+    }
+
+    public static boolean isServerStopping() {
+        return serverStopping;
+    }
 
     public static boolean isTagged(UUID playerId) {
         return getRemainingTicks(playerId) > 0;
@@ -127,8 +140,9 @@ public final class CombatTagSystem {
 
         CombatConfig cfg = YPConfig.get().combat;
         MinecraftServer server = player.getEntityWorld().getServer();
-        if (!cfg.enabled || !cfg.killOnLogout || server == null || GraceSystem.isActive(server)) return;
-        if (!player.isAlive() || player.isCreative() || player.isSpectator()) return;
+        if (server == null) return;
+        if (!shouldPunishCombatLog(serverStopping, server.isRunning(), cfg.enabled, cfg.killOnLogout,
+                GraceSystem.isActive(server), player.isAlive(), player.isCreative(), player.isSpectator())) return;
 
         if (player.getEntityWorld() instanceof ServerWorld world) {
             if (cfg.broadcastCombatLog) {
@@ -140,6 +154,15 @@ public final class CombatTagSystem {
             }
             player.kill(world);
         }
+    }
+
+    /** Pure helper for unit tests and disconnect punishment gating. */
+    public static boolean shouldPunishCombatLog(boolean stopping, boolean serverRunning, boolean cfgEnabled,
+                                                boolean killOnLogout, boolean graceActive, boolean alive,
+                                                boolean creative, boolean spectator) {
+        if (stopping || !serverRunning) return false;
+        if (!cfgEnabled || !killOnLogout || graceActive) return false;
+        return alive && !creative && !spectator;
     }
 
     public static void onPlayerDeath(ServerPlayerEntity player) {

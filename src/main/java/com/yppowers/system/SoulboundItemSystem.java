@@ -1,5 +1,6 @@
 package com.yppowers.system;
 
+import com.yppowers.access.SoulboundPendingAccess;
 import com.yppowers.core.PowerId;
 import com.yppowers.item.ItemMarkerUtil;
 import net.minecraft.entity.player.PlayerInventory;
@@ -41,7 +42,7 @@ public final class SoulboundItemSystem {
         if (!existing.isEmpty()) return existing;
         ItemStack created = mark(factory.get(), powerId, tag);
         if (player.giveItemStack(created)) {
-            player.currentScreenHandler.sendContentUpdates();
+            if (player.currentScreenHandler != null) player.currentScreenHandler.sendContentUpdates();
             ItemStack live = find(player, powerId, tag);
             return live.isEmpty() ? created : live;
         }
@@ -59,21 +60,40 @@ public final class SoulboundItemSystem {
             ItemStack cursor = player.currentScreenHandler.getCursorStack();
             if (isSoulbound(cursor, powerId, tag)) return cursor;
         }
+        if (player instanceof SoulboundPendingAccess access) {
+            for (ItemStack pending : access.yppowers$getPendingRecovery()) {
+                if (isSoulbound(pending, powerId, tag)) return pending;
+            }
+        }
         return ItemStack.EMPTY;
     }
 
     /** Removes all soulbound items belonging to {@code powerId} from the player's inventory. */
     public static void stripAllForPower(ServerPlayerEntity player, PowerId powerId) {
         if (player == null || powerId == null) return;
+        boolean changed = false;
         PlayerInventory inv = player.getInventory();
         for (int i = 0; i < inv.size(); i++) {
             ItemStack s = inv.getStack(i);
             if (isSoulbound(s, powerId)) {
                 inv.setStack(i, ItemStack.EMPTY);
+                changed = true;
             }
         }
-        if (isSoulbound(player.currentScreenHandler.getCursorStack(), powerId)) {
-            player.currentScreenHandler.setCursorStack(ItemStack.EMPTY);
+        if (player.currentScreenHandler != null) {
+            if (isSoulbound(player.currentScreenHandler.getCursorStack(), powerId)) {
+                player.currentScreenHandler.setCursorStack(ItemStack.EMPTY);
+                changed = true;
+            }
+        }
+        if (player instanceof SoulboundPendingAccess access) {
+            if (access.yppowers$getPendingRecovery().removeIf(stack -> isSoulbound(stack, powerId))) {
+                changed = true;
+            }
+            access.yppowers$syncSoulboundState();
+        }
+        if (changed && player.currentScreenHandler != null) {
+            player.currentScreenHandler.sendContentUpdates();
         }
     }
 }

@@ -171,7 +171,7 @@ public final class AwakeningSystem {
     }
 
     public static void tickPlayer(ServerPlayerEntity player) {
-        if (player == null || !player.isAlive() || player.getEntityWorld().getServer() == null) return;
+        if (player == null || !player.isAlive() || player.isSpectator() || player.getEntityWorld().getServer() == null) return;
         MinecraftServer server = player.getEntityWorld().getServer();
         if (!YPConfig.get().awakenings.enabled || GraceSystem.isActive(server)) return;
 

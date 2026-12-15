@@ -17,14 +17,15 @@ public abstract class GrimoireItemEntityMixin {
     @Shadow public abstract ItemStack getStack();
     @Shadow private int itemAge;
 
-    @Inject(method = "tick", at = @At("TAIL"))
+    @Inject(method = "tick", at = @At("HEAD"))
     private void yppowers$preventArtifactDespawnAndVoidLoss(CallbackInfo ci) {
         ItemStack stack = this.getStack();
         if (!ArtifactSpawnSystem.isArtifact(stack)) return;
+        ItemEntity self = (ItemEntity) (Object) this;
+        if (!(self.getEntityWorld() instanceof ServerWorld world)) return;
         if (this.itemAge > 100) this.itemAge = 100;
 
-        ItemEntity self = (ItemEntity) (Object) this;
-        if (self.getEntityWorld() instanceof ServerWorld world && self.getY() < world.getBottomY() - 16) {
+        if (self.getY() < world.getBottomY() - 16) {
             if (world.getServer() != null && ArtifactSpawnSystem.isCurrentGeneration(world.getServer(), stack)) {
                 ArtifactSpawnSystem.scheduleRespawn(world.getServer(), ArtifactSpawnSystem.isGrimoire(stack));
             }

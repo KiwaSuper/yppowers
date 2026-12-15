@@ -5,6 +5,7 @@ import com.yppowers.core.PowerId;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.block.enums.CameraSubmersionType;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.Camera;
 import net.minecraft.client.render.RenderTickCounter;
 import net.minecraft.client.render.fog.FogRenderer;
@@ -32,8 +33,22 @@ public abstract class BackgroundRendererMixin {
     )
     private void yppowers$trackLavaFog(Camera camera, int viewDistance, RenderTickCounter tickCounter,
                                        float tickDelta, ClientWorld world, CallbackInfoReturnable<Vector4f> cir) {
-        yppowers$extendLavaFog = ClientState.hasPower(PowerId.FIRE_GOD)
+        MinecraftClient client = MinecraftClient.getInstance();
+        yppowers$extendLavaFog = client != null && client.player != null
+                && ClientState.hasPower(PowerId.FIRE_GOD)
+                && !ClientState.hud.graceActive()
+                && !ClientState.hud.grimoireSkillsetActive()
+                && camera.getFocusedEntity() == client.player
                 && camera.getSubmersionType() == CameraSubmersionType.LAVA;
+    }
+
+    @Inject(
+            method = "applyFog(Lnet/minecraft/client/render/Camera;ILnet/minecraft/client/render/RenderTickCounter;FLnet/minecraft/client/world/ClientWorld;)Lorg/joml/Vector4f;",
+            at = @At("RETURN")
+    )
+    private void yppowers$resetLavaFog(Camera camera, int viewDistance, RenderTickCounter tickCounter,
+                                       float tickDelta, ClientWorld world, CallbackInfoReturnable<Vector4f> cir) {
+        yppowers$extendLavaFog = false;
     }
 
     @ModifyVariable(
@@ -50,5 +65,21 @@ public abstract class BackgroundRendererMixin {
     )
     private float yppowers$lavaEnd(float end) {
         return yppowers$extendLavaFog ? 192.0f : end;
+    }
+
+    @ModifyVariable(
+            method = "applyFog(Ljava/nio/ByteBuffer;ILorg/joml/Vector4f;FFFFFF)V",
+            at = @At("HEAD"), argsOnly = true, ordinal = 4
+    )
+    private float yppowers$lavaSkyEnd(float skyEnd) {
+        return yppowers$extendLavaFog ? 192.0f : skyEnd;
+    }
+
+    @ModifyVariable(
+            method = "applyFog(Ljava/nio/ByteBuffer;ILorg/joml/Vector4f;FFFFFF)V",
+            at = @At("HEAD"), argsOnly = true, ordinal = 5
+    )
+    private float yppowers$lavaCloudEnd(float cloudEnd) {
+        return yppowers$extendLavaFog ? 192.0f : cloudEnd;
     }
 }

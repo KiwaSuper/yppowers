@@ -138,8 +138,12 @@ public final class ShadowArcherMorphScreen extends Screen {
     }
 
     @Override
-    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+    public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
         context.fill(0, 0, this.width, this.height, 0xAA0C0B14);
+    }
+
+    @Override
+    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         super.render(context, mouseX, mouseY, delta);
         String header = "Shadow Archer Morphs  •  " + ClientState.unlockedMorphs.size() + " Unlocked  •  [" + activeCategory.label + "]";
         context.drawCenteredTextWithShadow(this.textRenderer, header, this.width / 2, 12, 0xFFD4B5FF);

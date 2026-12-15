@@ -149,6 +149,7 @@ public abstract class Power {
     public void onDeath(ServerPlayerEntity player) {}
     public void onRespawn(ServerPlayerEntity newPlayer, ServerPlayerEntity oldPlayer) {}
     public void onAnyPlayerJoin(ServerPlayerEntity player) {}
+    public void onAnyPlayerDisconnect(ServerPlayerEntity player) {}
     public void onAnyPlayerDeath(ServerPlayerEntity player) {}
     public void onAnyPlayerRespawn(ServerPlayerEntity newPlayer, ServerPlayerEntity oldPlayer) {}
     public void onAnyMobKilled(ServerWorld world, MobEntity victim, DamageSource source) {}
@@ -216,6 +217,11 @@ public abstract class Power {
     }
 
     public boolean isLightningImmune(ServerPlayerEntity player) {
+        return false;
+    }
+
+    /** Full damage cancellation for defensive immunities (zero hurt flash, i-frames, or combat tag). */
+    public boolean isDamageImmune(ServerPlayerEntity player, DamageSource source) {
         return false;
     }
 

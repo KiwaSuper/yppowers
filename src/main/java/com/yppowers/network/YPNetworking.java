@@ -463,8 +463,11 @@ public final class YPNetworking {
                 ));
             }
             if (awakened && power.hasActiveAwakening()) {
+                double awakeCost = power.awakeningEnergyCost(player);
+                boolean awakeCanAfford = TestModeSystem.isEnabled(player.getUuid())
+                        || awakeCost <= 0.0 || energy + 1.0e-6 >= awakeCost;
                 entries.add(new HudSnapshot.SlotEntry(
-                        AbilitySlot.AWAKENING.wireId(), "Awakening", awakeCd, awakeMaxCd, false, false, true
+                        AbilitySlot.AWAKENING.wireId(), "Awakening", awakeCd, awakeMaxCd, false, false, awakeCanAfford
                 ));
             }
         }

@@ -60,6 +60,7 @@ public final class SeriousPunchPower extends Power {
 
     private final Map<UUID, MomentumState> momentum = new HashMap<>();
     private final Map<UUID, HelldiveState> helldives = new HashMap<>();
+    private final Map<UUID, Integer> fallImmunityTicks = new HashMap<>();
 
     @Override
     public PowerId id() {
@@ -98,6 +99,7 @@ public final class SeriousPunchPower extends Power {
                     for (int dz = -rad; dz <= rad; dz++) {
                         if (dx * dx + dy * dy + dz * dz > rad * rad) continue;
                         BlockPos pos = base.add(dx, dy, dz);
+                        if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
                         if (!TimeDomainManager.mayModifyBlock(world, pos)) continue;
                         var st = world.getBlockState(pos);
                         if (!st.isAir() && !TempBlockSystem.isProtectedBlock(world, pos, st)) {
@@ -222,6 +224,7 @@ public final class SeriousPunchPower extends Power {
                 for (int dy = -1; dy <= 1; dy++) {
                     for (int dz = -1; dz <= 1; dz++) {
                         BlockPos pos = base.add(dx, dy, dz);
+                        if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
                         if (!TimeDomainManager.mayModifyBlock(world, pos)) continue;
                         var state = world.getBlockState(pos);
                         if (!state.isAir() && !TempBlockSystem.isProtectedBlock(world, pos, state)) {
@@ -251,6 +254,8 @@ public final class SeriousPunchPower extends Power {
 
     private void triggerHelldiveImpact(ServerPlayerEntity player) {
         helldives.remove(player.getUuid());
+        player.fallDistance = 0.0f;
+        fallImmunityTicks.put(player.getUuid(), 20);
         if (!(player.getEntityWorld() instanceof ServerWorld world)) return;
         PowerConfigs.SeriousPunch cfg = YPConfig.get().powers.seriousPunch;
 
@@ -262,6 +267,7 @@ public final class SeriousPunchPower extends Power {
                 if (dx * dx + dz * dz > cr * cr) continue;
                 for (int dy = 0; dy >= -cd; dy--) {
                     BlockPos p = center.add(dx, dy, dz);
+                    if (!world.isChunkLoaded(p.getX() >> 4, p.getZ() >> 4)) continue;
                     if (!TimeDomainManager.mayModifyBlock(world, p)) continue;
                     var st = world.getBlockState(p);
                     if (!st.isAir() && !TempBlockSystem.isProtectedBlock(world, p, st)) {
@@ -287,7 +293,7 @@ public final class SeriousPunchPower extends Power {
 
     @Override
     public boolean cancelFallDamage(ServerPlayerEntity player, float fallDistance, float damageMultiplier) {
-        return helldives.containsKey(player.getUuid());
+        return helldives.containsKey(player.getUuid()) || fallImmunityTicks.getOrDefault(player.getUuid(), 0) > 0;
     }
 
     @Override
@@ -325,23 +331,38 @@ public final class SeriousPunchPower extends Power {
             if (m.decayTicks <= 0) momentum.remove(uuid);
         }
 
+        Integer immunity = fallImmunityTicks.get(uuid);
+        if (immunity != null) {
+            if (immunity <= 1) {
+                fallImmunityTicks.remove(uuid);
+                if (!helldives.containsKey(uuid)) player.fallDistance = 0.0f;
+            } else {
+                fallImmunityTicks.put(uuid, immunity - 1);
+                player.fallDistance = 0.0f;
+            }
+        }
+
         HelldiveState hs = helldives.get(uuid);
         if (hs != null) {
             MinecraftServer server = player.getEntityWorld().getServer();
             if (server != null && GraceSystem.isActive(server)) {
                 helldives.remove(uuid);
+                player.fallDistance = 0.0f;
                 return;
             }
             hs.ticksAirborne++;
+            player.fallDistance = 0.0f;
             if (hs.ticksAirborne == 8) {
                 Vec3d look = CombatUtil.safeLook(player);
                 player.setVelocity(look.x * 1.4, -1.8, look.z * 1.4);
                 ((EntityVelocityAccessor) player).invokeYppowersScheduleVelocityUpdate();
             }
-            if (hs.ticksAirborne > 5 && player.isOnGround()) {
+            if (hs.ticksAirborne >= 9 && player.isOnGround()) {
                 triggerHelldiveImpact(player);
-            } else if (hs.ticksAirborne > 100) {
+            } else if (hs.ticksAirborne > 1200) {
                 helldives.remove(uuid);
+                player.fallDistance = 0.0f;
+                fallImmunityTicks.put(uuid, 20);
             }
         }
     }
@@ -350,23 +371,27 @@ public final class SeriousPunchPower extends Power {
     public void onDeath(ServerPlayerEntity player) {
         momentum.remove(player.getUuid());
         helldives.remove(player.getUuid());
+        fallImmunityTicks.remove(player.getUuid());
     }
 
     @Override
     public void onDisconnect(ServerPlayerEntity player) {
         momentum.remove(player.getUuid());
         helldives.remove(player.getUuid());
+        fallImmunityTicks.remove(player.getUuid());
     }
 
     @Override
     public void onRemove(ServerPlayerEntity player) {
         momentum.remove(player.getUuid());
         helldives.remove(player.getUuid());
+        fallImmunityTicks.remove(player.getUuid());
     }
 
     @Override
     public void onServerStopped(MinecraftServer server) {
         momentum.clear();
         helldives.clear();
+        fallImmunityTicks.clear();
     }
 }

@@ -37,35 +37,48 @@ public final class YPConfig {
     }
 
     public static synchronized YPConfig load() {
-        return loadFrom(defaultPath());
+        loadChecked(defaultPath());
+        return instance;
     }
 
-    public static synchronized YPConfig loadFrom(Path path) {
-        YPConfig loaded = new YPConfig();
-        boolean parseFailed = false;
+    /** Hot-reload entry point returning false when the JSON could not be parsed (previous config is kept). */
+    public static synchronized boolean reload() {
+        return loadChecked(defaultPath());
+    }
+
+    public static synchronized boolean loadChecked(Path path) {
         if (Files.isRegularFile(path)) {
+            YPConfig parsed;
             try {
                 String json = Files.readString(path, StandardCharsets.UTF_8);
-                YPConfig parsed = GSON.fromJson(json, YPConfig.class);
-                if (parsed != null) {
-                    loaded = parsed;
-                } else {
-                    parseFailed = true;
-                    YPPowersMod.LOGGER.warn("Config at {} was empty/null JSON, using defaults without overwriting file.", path);
-                }
+                parsed = GSON.fromJson(json, YPConfig.class);
             } catch (IOException | RuntimeException ex) {
-                parseFailed = true;
-                YPPowersMod.LOGGER.warn("Could not read config at {}, falling back to defaults without overwriting file: {}", path, ex.getMessage());
+                YPPowersMod.LOGGER.warn("Could not read config at {}, keeping previous in-memory config without overwriting file: {}", path, ex.getMessage());
+                return false;
             }
+            if (parsed == null) {
+                YPPowersMod.LOGGER.warn("Config at {} was empty/null JSON, keeping previous in-memory config without overwriting file.", path);
+                return false;
+            }
+            migrateSchema(parsed);
+            parsed.schemaVersion = 6;
+            parsed.validate();
+            instance = parsed;
+            saveTo(parsed, path);
+            return true;
         }
+        YPConfig loaded = new YPConfig();
         migrateSchema(loaded);
         loaded.schemaVersion = 6;
         loaded.validate();
         instance = loaded;
-        if (!parseFailed) {
-            saveTo(loaded, path);
-        }
-        return loaded;
+        saveTo(loaded, path);
+        return true;
+    }
+
+    public static synchronized YPConfig loadFrom(Path path) {
+        loadChecked(path);
+        return instance;
     }
 
     private static int mig(int cur, int oldDef, int newDef) {

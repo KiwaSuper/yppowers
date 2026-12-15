@@ -31,6 +31,7 @@ public final class RandomPortalManager {
         final ServerWorld world;
         final Vec3d center;
         int ticksRemaining;
+        long lastAttemptTick = -1000L;
 
         ActivePortal(UUID ownerId, ServerWorld world, Vec3d center, int ticksRemaining) {
             this.ownerId = ownerId;
@@ -68,38 +69,48 @@ public final class RandomPortalManager {
                 VfxSystem.burst(p.world, ParticleTypes.END_ROD, p.center.add(0, 1.0, 0), 2, 0.3, 0.03);
             }
             for (ServerPlayerEntity player : p.world.getPlayers()) {
-                if (player.isSpectator() || !player.isAlive()) continue;
+                if (player.isSpectator() || !player.isAlive() || player.isCreative()) continue;
                 if (player.getEntityPos().squaredDistanceTo(p.center) <= 2.25) {
-                    teleportRandomly(player, p.world);
-                    it.remove();
+                    if (server.getTicks() - p.lastAttemptTick < 10) break;
+                    p.lastAttemptTick = server.getTicks();
+                    if (teleportRandomly(player, p.world)) {
+                        it.remove();
+                    }
                     break;
                 }
             }
         }
     }
 
-    public static void teleportRandomly(ServerPlayerEntity player, ServerWorld world) {
+    public static boolean teleportRandomly(ServerPlayerEntity player, ServerWorld world) {
         var dim = world.getRegistryKey();
         if (dim.equals(DomainManager.DOMAIN_KEY) || dim.equals(com.yppowers.power.timewarper.TimeDomainManager.TIME_DOMAIN_KEY)) {
-            return;
+            return false;
         }
-        double angle = world.random.nextDouble() * Math.PI * 2.0;
-        double dist = 80.0 + world.random.nextDouble() * 320.0;
+        BlockPos target = null;
         var border = world.getWorldBorder();
-        int tx = (int) Math.round(Math.max(border.getBoundWest() + 8, Math.min(border.getBoundEast() - 8, player.getX() + Math.cos(angle) * dist)));
-        int tz = (int) Math.round(Math.max(border.getBoundNorth() + 8, Math.min(border.getBoundSouth() - 8, player.getZ() + Math.sin(angle) * dist)));
-
-        BlockPos target = safeArrival(world, tx, tz);
+        for (int attempt = 0; attempt < 8 && target == null; attempt++) {
+            double angle = world.random.nextDouble() * Math.PI * 2.0;
+            double dist = 80.0 + world.random.nextDouble() * 320.0;
+            int tx = (int) Math.round(Math.max(border.getBoundWest() + 8, Math.min(border.getBoundEast() - 8, player.getX() + Math.cos(angle) * dist)));
+            int tz = (int) Math.round(Math.max(border.getBoundNorth() + 8, Math.min(border.getBoundSouth() - 8, player.getZ() + Math.sin(angle) * dist)));
+            target = safeArrival(world, tx, tz);
+        }
         if (target == null) {
             player.sendMessage(Text.literal("Portal fizzled — no safe solid ground found!").formatted(Formatting.YELLOW), true);
-            return;
+            return false;
         }
+        player.stopRiding();
+        player.fallDistance = 0.0f;
+        player.setVelocity(Vec3d.ZERO);
+        ((com.yppowers.mixin.EntityVelocityAccessor) player).invokeYppowersScheduleVelocityUpdate();
         player.requestTeleport(target.getX() + 0.5, target.getY(), target.getZ() + 0.5);
         player.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOW_FALLING, 80, 0));
         player.addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 40, 1));
         VfxSystem.burst(world, ParticleTypes.PORTAL, Vec3d.ofCenter(target), 32, 0.7, 0.15);
         VfxSystem.playSound(world, Vec3d.ofCenter(target), SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.PLAYERS, 1.1f, 1.0f);
         player.sendMessage(Text.literal("Warped through a Random Gambit Portal!").formatted(Formatting.AQUA), true);
+        return true;
     }
 
     /** Nether-roof-safe, solid-non-fluid landing finder shared with Structure Teleport. */

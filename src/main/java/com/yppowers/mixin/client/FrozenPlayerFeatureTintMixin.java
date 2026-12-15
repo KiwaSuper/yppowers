@@ -17,8 +17,14 @@ public abstract class FrozenPlayerFeatureTintMixin {
     )
     private static int yppowers$tintFrozenFeature(int color) {
         if (!FrozenRenderContext.isFrozen()) return color;
+        return tintFrozen(color);
+    }
+
+    /** Pure tint helper (also exercised by headless regression tests). */
+    public static int tintFrozen(int color) {
+        if (color == 0) return 0xFFB3B3B3;
         int a = (color >>> 24) & 0xFF;
-        if (color == 0 || a == 0) a = 0xFF;
+        if (a == 0) return color;
         int r = ((color >>> 16) & 0xFF) * 0xB3 / 0xFF;
         int g = ((color >>> 8) & 0xFF) * 0xB3 / 0xFF;
         int b = (color & 0xFF) * 0xB3 / 0xFF;

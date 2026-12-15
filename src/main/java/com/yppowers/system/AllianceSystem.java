@@ -162,7 +162,7 @@ public final class AllianceSystem extends PersistentState {
 
     public boolean declineInvite(UUID target, UUID sender, long currentTick) {
         if (sender == null || target == null) return false;
-        if (currentTick > 0L) pruneExpiredInvites(target, currentTick);
+        pruneExpiredInvites(target, currentTick);
         Map<UUID, Long> inbox = pendingInvites.get(target);
         if (inbox == null || inbox.remove(sender) == null) return false;
         if (inbox.isEmpty()) pendingInvites.remove(target);

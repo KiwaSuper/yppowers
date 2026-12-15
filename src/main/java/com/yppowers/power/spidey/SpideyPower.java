@@ -19,6 +19,7 @@ import com.yppowers.system.SoulboundItemSystem;
 import com.yppowers.system.TempBlockSystem;
 import com.yppowers.system.TestModeSystem;
 import com.yppowers.system.VfxSystem;
+import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.entity.Entity;
@@ -118,7 +119,7 @@ public final class SpideyPower extends Power {
         // Regeneration II is deliberately refreshed in short leases. Once the power is removed
         // it expires naturally within two seconds rather than deleting a potion effect.
         player.addStatusEffect(new StatusEffectInstance(StatusEffects.REGENERATION, 40, 1, false, false, true));
-        if (player.horizontalCollision && player.getMovement().horizontalLengthSquared() > 0.01
+        if (player.horizontalCollision
                 && player.isSprinting() && !player.isTouchingWater() && !player.isGliding()
                 && player.getEntityWorld() instanceof ServerWorld world) {
             Vec3d vel = player.getVelocity();
@@ -343,7 +344,7 @@ public final class SpideyPower extends Power {
             }
             if (cloud.ticksRemaining % 20 == 0) {
                 ServerPlayerEntity owner = server.getPlayerManager().getPlayer(cloud.ownerId);
-                if (owner == null) continue;
+                if (owner == null || !owner.isAlive()) continue;
                 Box box = Box.of(cloud.center, cloud.radius * 2.0, 4.0, cloud.radius * 2.0);
                 for (LivingEntity target : cloud.world.getEntitiesByClass(LivingEntity.class, box,
                         e -> CombatUtil.canHarm(owner, e))) {
@@ -364,11 +365,16 @@ public final class SpideyPower extends Power {
         if (server == null || !(player.getEntityWorld() instanceof ServerWorld world)) return;
         PowerConfigs.Spidey cfg = YPConfig.get().powers.spidey;
 
+        if (GraceSystem.isActive(server)) {
+            if (rageTicks.containsKey(uuid)) endRage(player, false);
+            dives.remove(uuid);
+            return;
+        }
+
         // Rage timer
         Integer r = rageTicks.get(uuid);
         if (r != null) {
-            if (GraceSystem.isActive(server)) endRage(player, false);
-            else if (r <= 1) endRage(player, true);
+            if (r <= 1) endRage(player, true);
             else rageTicks.put(uuid, r - 1);
         }
 
@@ -411,14 +417,18 @@ public final class SpideyPower extends Power {
 
         // Auto Cobweb MLG
         boolean fallingFast = player.getMovement().y < -0.35 || player.getVelocity().y < -0.4;
-        if (!GraceSystem.isActive(server) && isAutoMlgEnabled(player) && !player.isOnGround() && player.fallDistance >= cfg.mlgFallThreshold
+        if (!player.isCreative() && !player.isSpectator() && isAutoMlgEnabled(player)
+                && !player.isOnGround() && player.fallDistance >= cfg.mlgFallThreshold
                 && fallingFast && !CooldownSystem.get(server).isOnCooldown(uuid, CD_MLG)) {
             BlockPos feet = player.getBlockPos();
             for (int dy = 1; dy <= cfg.mlgSearchRadius; dy++) {
                 BlockPos below = feet.down(dy);
-                if (!world.getBlockState(below).isAir() && world.getBlockState(below.up()).isAir()
-                        && TimeDomainManager.mayModifyBlock(world, below.up())) {
-                    if (TempBlockSystem.setTemporary(world, below.up(), Blocks.COBWEB.getDefaultState(), 60, "spidey_mlg", false, null)) {
+                BlockState belowState = world.getBlockState(below);
+                BlockState aboveState = world.getBlockState(below.up());
+                boolean solidBelow = !belowState.getCollisionShape(world, below).isEmpty()
+                        && belowState.getFluidState().isEmpty();
+                if (solidBelow && aboveState.isAir() && TimeDomainManager.mayModifyBlock(world, below.up())) {
+                    if (TempBlockSystem.setTemporary(world, below.up(), Blocks.COBWEB.getDefaultState(), 60, "spidey_mlg", true, null)) {
                         CooldownSystem.get(server).set(uuid, CD_MLG, cfg.mlgCooldownTicks);
                         VfxSystem.playSound(world, player.getEntityPos(), SoundEvents.BLOCK_COBWEB_PLACE, SoundCategory.PLAYERS, 1.0f, 1.2f);
                     }
@@ -426,6 +436,12 @@ public final class SpideyPower extends Power {
                 }
             }
         }
+    }
+
+    @Override
+    public boolean cancelFallDamage(ServerPlayerEntity player, float fallDistance, float damageMultiplier) {
+        DiveState ds = dives.get(player.getUuid());
+        return ds != null && ds.diving;
     }
 
     @Override
