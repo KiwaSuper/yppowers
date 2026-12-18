@@ -290,6 +290,9 @@ public final class YPConfig {
             p.illusionist.celestialWeightlessRadius = mig(p.illusionist.celestialWeightlessRadius, 32.0, 48.0);
             p.illusionist.celestialCraterRadius = mig(p.illusionist.celestialCraterRadius, 12.0, 16.0);
             p.illusionist.celestialCraterDamage = mig(p.illusionist.celestialCraterDamage, 14.0, 45.0);
+            p.illusionist.cloudFlightEnergyCost = mig(p.illusionist.cloudFlightEnergyCost, 0.0, 40.0);
+            p.illusionist.cloudFlightUpkeepPerSecond = mig(p.illusionist.cloudFlightUpkeepPerSecond, 0.0, 2.0);
+            p.illusionist.cloudFlightCooldownTicks = mig(p.illusionist.cloudFlightCooldownTicks, 0, 100);
         }
         if (p.kitsune != null) {
             p.kitsune.transformationDurationTicks = mig(p.kitsune.transformationDurationTicks, 400, 600);

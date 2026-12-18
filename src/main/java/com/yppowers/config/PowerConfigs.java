@@ -620,6 +620,10 @@ public final class PowerConfigs {
         public double celestialCraterRadius = 16.0;
         public double celestialCraterDamage = 45.0;
 
+        public double cloudFlightEnergyCost = 40.0;
+        public double cloudFlightUpkeepPerSecond = 2.0;
+        public int cloudFlightCooldownTicks = 100;
+
         void validate() {
             spatialErasureCooldownTicks = ConfigMath.clamp(spatialErasureCooldownTicks, 0, 12000, 300);
             spatialErasureDurationTicks = ConfigMath.clamp(spatialErasureDurationTicks, 20, 2400, 160);
@@ -642,6 +646,9 @@ public final class PowerConfigs {
             celestialWeightlessRadius = ConfigMath.clamp(celestialWeightlessRadius, 8.0, 128.0, 48.0);
             celestialCraterRadius = ConfigMath.clamp(celestialCraterRadius, 4.0, 40.0, 16.0);
             celestialCraterDamage = ConfigMath.clamp(celestialCraterDamage, 0.0, 500.0, 45.0);
+            cloudFlightEnergyCost = ConfigMath.clamp(cloudFlightEnergyCost, 0.0, 100000.0, 40.0);
+            cloudFlightUpkeepPerSecond = ConfigMath.clamp(cloudFlightUpkeepPerSecond, 0.0, 100.0, 2.0);
+            cloudFlightCooldownTicks = ConfigMath.clamp(cloudFlightCooldownTicks, 0, 120000, 100);
         }
     }
 

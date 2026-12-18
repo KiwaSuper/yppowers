@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.1.1 — Illusionist Cloud Flight (Java 21)
+
+### Illusionist (`IllusionistPower`)
+- **Replaced Celestial Pull (V)** with **Cloud Flight (V toggle)**:
+  - **Cloud Flight**: Toggleable personal flight (`allowFlying` / `flying`). Costs `cloudFlightEnergyCost` Energy (default 40) to activate, then drains `cloudFlightUpkeepPerSecond` Energy per second (default 2). Automatically ends on Energy depletion, Grace, death, disconnect, power removal, or Grimoire Mode entry. Grants Slow Falling for 60 ticks when deactivated.
+  - **Energy refund**: Toggling Cloud Flight off is always free (no cooldown, no cost).
+  - **HUD**: Status chip shows **"Cloud Flight ON"** while active; HUD entry shows as a toggle ability.
+- **Retained**: Spatial Erasure (3x3x3 block erase, G), Psychokinetic Grip (H grab, B throw, R distance adjust), passive item/XP pull, and Awakening Slow Falling.
+- **World-state compatibility**: Legacy `CelestialPull` hollow-moon code retained internally (not exposed as a player ability) so existing `CelestialPull` server state can still clean up on shutdown/disconnect.
+- **Config**: Added `cloudFlightEnergyCost` (default 40), `cloudFlightUpkeepPerSecond` (default 2), and `cloudFlightCooldownTicks` (default 100) under `powers.illusionist`. Legacy `celestialPull*` config fields preserved for migration.
+
 ## 3.1.0 — Clean Remake, Self-Help, Dual Awakening & Full-Codebase Audit Hardening (Java 21)
 
 ### Core Progression, Self-Help & Dual Awakening Unlock

@@ -1,4 +1,4 @@
-# YP Powers (v3.1.0)
+# YP Powers (v3.1.1)
 
 A Fabric mod for **Minecraft Java Edition 1.21.11** (built for **Java 21**) adding **17 unique combat powers**, **Rituals & Awakenings**, **World Artifacts** (*Grimoire of Light* & *Gauntlet of Darkness*), a **Compact 3-Key + Sneak** control scheme (5 keybinds), a **Dual-Path VFX Engine** (Minimal & Sodium Extra safe), Energy (`5.0/s` regen) & Bleeding, consent-based alliances, a 30-second anti-combat-log PvP timer, global Grace periods, Pocket & Time Domains, mob morphing, a 3-Tab Power Menu (`U`), and `schemaVersion = 6` structured JSON configuration.
 
@@ -9,7 +9,7 @@ A Fabric mod for **Minecraft Java Edition 1.21.11** (built for **Java 21**) addi
 1. **Java 21** (JDK/JRE 21+)
 2. **Minecraft 1.21.11** with [Fabric Loader](https://fabricmc.net/use/) **0.18.1+**
 3. [Fabric API](https://modrinth.com/mod/fabric-api) **0.141.6+1.21.11+**
-4. Place `yppowers-3.1.0.jar` and Fabric API in `.minecraft/mods` (required on **both server and client** for multiplayer).
+4. Place `yppowers-3.1.1.jar` and Fabric API in `.minecraft/mods` (required on **both server and client** for multiplayer).
 
 ---
 
@@ -63,7 +63,7 @@ Rebind all keys under **Options → Controls → Key Binds → YP Powers**:
 | Fallout Warrior | `fallout_warrior` | 3-role Rad Squad (`G`), Rad Aura toggle (`Shift+G`), Toxic Pool (`H`), Nuclear Legion Awakening (`Shift+V`) |
 | Spidey | `spidey` | Web Sling (`G` / Web Slingers item), Auto-MLG toggle (`Shift+G`), Web Grenade (`H`), Spider Dive 4-hit chain (`Shift+H`), Rage Mode (`V`), Web Storm Awakening (`Shift+V`) |
 | Spirit Channeler | `spirit_channeler` | Summon Spirit (`G`), Cycle Spirit (`Shift+G`), Shadow Step (`H`), Restless Shadows (`V`) |
-| Illusionist | `illusionist` | 3×3×3 Spatial Erasure (`G`), Grip Distance cycle (`Shift+G`), Psychokinetic Grip (`H`), Throw Grip (`Shift+H` / LMB), Celestial Pull hollow moon (`V`) |
+| Illusionist | `illusionist` | 3×3×3 Spatial Erasure (`G`), Grip Distance cycle (`Shift+G`), Psychokinetic Grip (`H`), Throw Grip (`Shift+H` / LMB), **Cloud Flight** toggle (`V`) |
 | Kitsune | `kitsune` | Giant Kitsune Awakening (`Shift+V`), Claw Swipe (`G`), Carry / Fox Tunnel (`Shift+G`), Foxfire Burst (`H`), Foxfire Detonation (`Shift+H`), Spirit Pounce (`V`) |
 
 ---
@@ -144,7 +144,7 @@ Run unit tests with:
 .\gradlew.bat test
 ```
 
-The built mod JAR is output to `build/libs/yppowers-3.1.0.jar`.
+The built mod JAR is output to `build/libs/yppowers-3.1.1.jar`.
 
 ---
 
