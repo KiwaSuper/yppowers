@@ -1,50 +1,44 @@
 # YP Powers (v3.1.1)
 
-A Fabric mod for **Minecraft Java Edition 1.21.11** (built for **Java 21**) adding **17 unique combat powers**, **Rituals & Awakenings**, **World Artifacts** (*Grimoire of Light* & *Gauntlet of Darkness*), a **Compact 3-Key + Sneak** control scheme (5 keybinds), a **Dual-Path VFX Engine** (Minimal & Sodium Extra safe), Energy (`5.0/s` regen) & Bleeding, consent-based alliances, a 30-second anti-combat-log PvP timer, global Grace periods, Pocket & Time Domains, mob morphing, a 3-Tab Power Menu (`U`), and `schemaVersion = 6` structured JSON configuration.
+Fabric mod for Minecraft Java Edition 1.21.11 (Java 21) with 17 combat powers, rituals, awakenings, and two world artifacts (the Grimoire of Light and the Gauntlet of Darkness).
 
----
+It uses 5 keybinds built around 3 ability keys plus Shift, has an Energy bar (`5.0/s` regen) and Bleeding, consent-based alliances, a 30-second anti-combat-log timer, global Grace periods, Pocket and Time Domains, mob morphing, a 3-tab power menu (`U`), a dual-path VFX engine that works on Minimal particles and Sodium Extra, and JSON config (`schemaVersion = 6`).
 
-## Requirements & Installation
+## Requirements and installation
 
-1. **Java 21** (JDK/JRE 21+)
-2. **Minecraft 1.21.11** with [Fabric Loader](https://fabricmc.net/use/) **0.18.1+**
-3. [Fabric API](https://modrinth.com/mod/fabric-api) **0.141.6+1.21.11+**
-4. Place `yppowers-3.1.1.jar` and Fabric API in `.minecraft/mods` (required on **both server and client** for multiplayer).
+1. Java 21 (JDK or JRE 21+)
+2. Minecraft 1.21.11 with [Fabric Loader](https://fabricmc.net/use/) 0.18.1+
+3. [Fabric API](https://modrinth.com/mod/fabric-api) 0.141.6+1.21.11+
+4. Drop `yppowers-3.1.1.jar` and Fabric API into `.minecraft/mods` (needed on both client and server in multiplayer).
 
----
-
-## Getting Started
+## Getting started
 
 ```text
 /yp power assign <player> <power-id>
 /yp power list
 ```
 
-Once assigned, press **`U`** (or run `/yp guide`) to open the **3-Tab Power Menu** (Power Guide, Rituals, HUD Settings). Your HUD displays the **10-spark Energy bar**, **Power Badge**, active **Form/Mode chip**, and **live ability cooldown & toggle pills**.
-
----
+After you get a power, press `U` (or run `/yp guide`) to open the 3-tab menu: Power Guide, Rituals, and HUD Settings. The HUD shows a 10-spark Energy bar, your power badge, the current form or mode chip, and cooldown/toggle pills.
 
 ## Controls
 
-Rebind all keys under **Options → Controls → Key Binds → YP Powers**:
+You can rebind these in Options → Controls → Key Binds → YP Powers:
 
-| Default Key | Slot / Action |
+| Default key | Action |
 | --- | --- |
-| `G` | Primary Ability |
-| `Shift+G` | Primary Alt / Toggle |
-| `H` | Secondary Ability |
-| `Shift+H` | Secondary Alt / Combo |
-| `V` | Ultimate (or Shadow Archer Mob Morph Menu) |
-| `Shift+V` | Awakening (also toggles **Grimoire of Light Mode** when carrying/active) |
-| `2xSpace` | Double-jump Flight toggle (`Boots of the Sky` & `Grimoire of Light`) |
-| `F6` | Destructive Awakening Confirmation |
-| `U` | Open 3-Tab Power Menu (Power Guide, Rituals, HUD Settings) |
+| `G` | Primary ability |
+| `Shift+G` | Primary alt / toggle |
+| `H` | Secondary ability |
+| `Shift+H` | Secondary alt / combo |
+| `V` | Ultimate (or Shadow Archer mob morph menu) |
+| `Shift+V` | Awakening (also toggles Grimoire of Light mode when carrying or using it) |
+| `2xSpace` | Double-jump flight toggle (`Boots of the Sky` and `Grimoire of Light`) |
+| `F6` | Confirm destructive awakening |
+| `U` | Open 3-tab power menu (Power Guide, Rituals, HUD Settings) |
 
-> **Smart Sneak Fallback:** Holding `Shift` on a power without a Sneak variant for `G`, `H`, or `V` cleanly executes its base ability instead of dropping inputs during combat.
+> If a power doesn't have a Sneak variant for `G`, `H`, or `V`, pressing it with `Shift` runs the normal ability instead of ignoring the key press.
 
----
-
-## Powers (17 Total)
+## Powers (17 total)
 
 | Power | ID | Highlights |
 | --- | --- | --- |
@@ -63,28 +57,22 @@ Rebind all keys under **Options → Controls → Key Binds → YP Powers**:
 | Fallout Warrior | `fallout_warrior` | 3-role Rad Squad (`G`), Rad Aura toggle (`Shift+G`), Toxic Pool (`H`), Nuclear Legion Awakening (`Shift+V`) |
 | Spidey | `spidey` | Web Sling (`G` / Web Slingers item), Auto-MLG toggle (`Shift+G`), Web Grenade (`H`), Spider Dive 4-hit chain (`Shift+H`), Rage Mode (`V`), Web Storm Awakening (`Shift+V`) |
 | Spirit Channeler | `spirit_channeler` | Summon Spirit (`G`), Cycle Spirit (`Shift+G`), Shadow Step (`H`), Restless Shadows (`V`) |
-| Illusionist | `illusionist` | 3×3×3 Spatial Erasure (`G`), Grip Distance cycle (`Shift+G`), Psychokinetic Grip (`H`), Throw Grip (`Shift+H` / LMB), **Cloud Flight** toggle (`V`) |
+| Illusionist | `illusionist` | 3×3×3 Spatial Erasure (`G`), Grip Distance cycle (`Shift+G`), Psychokinetic Grip (`H`), Throw Grip (`Shift+H` / LMB), Cloud Flight toggle (`V`) |
 | Kitsune | `kitsune` | Giant Kitsune Awakening (`Shift+V`), Claw Swipe (`G`), Carry / Fox Tunnel (`Shift+G`), Foxfire Burst (`H`), Foxfire Detonation (`Shift+H`), Spirit Pounce (`V`) |
 
----
+## Rituals, awakenings, and world artifacts
 
-## Rituals, Awakenings & World Artifacts
+- Track your power's ritual with `/yp rituals` or the Rituals tab in the `U` menu. Trigger an unlocked awakening with `Shift+V` (destructive ones ask you to confirm with `F6` or a prompt).
+- Carrying the Grimoire of Light lets you toggle Grimoire of Light mode with `Shift+V`. In that mode, `G` fires a Light Beam and `2xSpace` toggles flight.
+- The Gauntlet of Darkness marks nearby mobs as Blackened so they won't target you or your allies, and it adds melee damage while you hold it.
 
-- **Rituals & Awakenings:** Track your power's Ritual progression with `/yp rituals` or the **Rituals** tab in the `U` menu, then trigger your Awakening with **`Shift+V`** (destructive Awakenings confirm with `F6` or UI prompt).
-- **Grimoire of Light:** Carry it in your inventory and press **`Shift+V`** to toggle Grimoire of Light Mode (`G` fires the Light Beam, `2xSpace` toggles Grimoire Flight).
-- **Gauntlet of Darkness:** Emits a passive darkness aura that marks nearby monsters as Blackened (preventing them from targeting you or allies) and grants a melee damage bonus while held.
+## VFX engine
 
----
-
-## Dual-Path VFX Engine
-
-`VfxSystem` pairs per-player forced server particles with geometric client VFX payloads (`SHOCKWAVE`, `TELEGRAPH`, `BEAM`, `HELIX`, `PILLAR`, `DOME`, `VORTEX`, `BURST`) spawning 8 custom `yppowers:*` Minimal-safe sprites (`frost_shard`, `foxfire_wisp`, `rune`, `web_strand`, `soul_wisp`, `spark`, `toxic_bubble`, `dust_ring`), keeping ability visuals visible even under **Minimal** particles or **Sodium Extra** settings.
-
----
+`VfxSystem` pairs per-player forced server particles with geometric client VFX payloads (`SHOCKWAVE`, `TELEGRAPH`, `BEAM`, `HELIX`, `PILLAR`, `DOME`, `VORTEX`, `BURST`). It spawns 8 custom `yppowers:*` sprites (`frost_shard`, `foxfire_wisp`, `rune`, `web_strand`, `soul_wisp`, `spark`, `toxic_bubble`, `dust_ring`) so ability effects stay visible even with Minimal particles or Sodium Extra.
 
 ## Commands
 
-### Player Commands
+### Player commands
 ```text
 /yp guide
 /yp status
@@ -99,7 +87,7 @@ Rebind all keys under **Options → Controls → Key Binds → YP Powers**:
 /yp alliance list
 ```
 
-### Operator Commands
+### Operator commands
 ```text
 /yp power assign <player> <power-id>
 /yp power clear <player>
@@ -118,17 +106,13 @@ Rebind all keys under **Options → Controls → Key Binds → YP Powers**:
 /grace <minutes>        (use 0 to end early)
 ```
 
----
-
 ## Configuration
 
-Configuration is saved cleanly as structured JSON (`schemaVersion = 6`) at `config/yppowers.json`, organized into `general`, `energy`, `combat`, `hud`, `rituals`, `awakenings`, `artifacts`, and `powers` sections. Edit and run `/yp config reload` in-game to apply changes immediately without restarting.
+Settings live in `config/yppowers.json` (`schemaVersion = 6`), grouped under `general`, `energy`, `combat`, `hud`, `rituals`, `awakenings`, `artifacts`, and `powers`. After editing the file, run `/yp config reload` in-game to apply changes without restarting.
 
----
+## Building from source
 
-## Building from Source
-
-Requires **JDK 21**:
+Requires JDK 21:
 
 ```bash
 ./gradlew build
@@ -139,14 +123,12 @@ On Windows:
 .\gradlew.bat build
 ```
 
-Run unit tests with:
+Run tests with:
 ```powershell
 .\gradlew.bat test
 ```
 
-The built mod JAR is output to `build/libs/yppowers-3.1.1.jar`.
-
----
+The JAR ends up at `build/libs/yppowers-3.1.1.jar`.
 
 ## License
 
