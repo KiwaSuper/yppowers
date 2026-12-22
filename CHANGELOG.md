@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.1.2 (Java 21)
+
+### Gauntlet of Darkness — Power Copy Ritual
+- Right-clicking the Gauntlet of Darkness now starts a power-copy ritual against the powered player you are looking at (range `gauntletCopyRange`, default `32` blocks):
+  - The Gauntlet whispers a cryptic four-line poem hinting at four thematic ritual items.
+  - Collect all four items; progress is tracked per bearer and per target and persists across restarts (`GauntletCopyStore`).
+  - Slay the target while carrying all four items (projectile kills credit the shooter). The ritual completes and unlocks that power for copying.
+  - Right-click again to copy the unlocked power (or, without a target in view, copy the nearest unlocked power from a nearby bearer).
+- Added unique recipes and poems for all 17 powers (`GauntletCopyRecipes`).
+- Copying costs Energy (`gauntletCopyEnergyCost`, default `40`) and has a cooldown (`gauntletCopyCooldownSeconds`, default `300`). The ritual is dormant during Grace and requires a current-generation Gauntlet.
+- Completed hunts reset after a successful copy, so each steal must be re-earned.
+- Added `gauntletCopyEnabled`, `gauntletCopyRange`, `gauntletCopyCooldownSeconds`, and `gauntletCopyEnergyCost` to the `artifacts` config section.
+- **Anti-spoiler hardening**: ritual item ids and poem lines are stored sealed with a runtime XOR/Base64 cipher in `GauntletCopyRecipes`, so the item lists are not readable as plaintext in the source tree or sources JAR.
+
 ## 3.1.1 (Java 21)
 
 ### Illusionist (`IllusionistPower`)

@@ -1,4 +1,4 @@
-# YP Powers (v3.1.1)
+# YP Powers (v3.1.2)
 
 Fabric mod for Minecraft Java Edition 1.21.11 (Java 21) with 17 combat powers, rituals, awakenings, and two world artifacts (the Grimoire of Light and the Gauntlet of Darkness).
 
@@ -9,7 +9,7 @@ It uses 5 keybinds built around 3 ability keys plus Shift, has an Energy bar (`5
 1. Java 21 (JDK or JRE 21+)
 2. Minecraft 1.21.11 with [Fabric Loader](https://fabricmc.net/use/) 0.18.1+
 3. [Fabric API](https://modrinth.com/mod/fabric-api) 0.141.6+1.21.11+
-4. Drop `yppowers-3.1.1.jar` and Fabric API into `.minecraft/mods` (needed on both client and server in multiplayer).
+4. Drop `yppowers-3.1.2.jar` and Fabric API into `.minecraft/mods` (needed on both client and server in multiplayer).
 
 ## Getting started
 
@@ -128,7 +128,7 @@ Run tests with:
 .\gradlew.bat test
 ```
 
-The JAR ends up at `build/libs/yppowers-3.1.1.jar`.
+The JAR ends up at `build/libs/yppowers-3.1.2.jar`.
 
 ## License
 
