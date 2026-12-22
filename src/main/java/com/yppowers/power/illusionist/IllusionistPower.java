@@ -13,6 +13,7 @@ import com.yppowers.progression.AwakeningSystem;
 import com.yppowers.progression.RitualSystem;
 import com.yppowers.system.CombatUtil;
 import com.yppowers.system.CooldownSystem;
+import com.yppowers.system.FlightSystem;
 import com.yppowers.system.GraceSystem;
 import com.yppowers.system.TempBlockSystem;
 import com.yppowers.system.VfxSystem;
@@ -374,10 +375,7 @@ public final class IllusionistPower extends Power {
 
         if (cloudFlight.contains(id)) {
             // Deactivate flight — dissolve the cloud
-            cloudFlight.remove(id);
-            player.getAbilities().allowFlying = false;
-            player.getAbilities().flying = false;
-            player.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOW_FALLING, 60, 0, false, false));
+            stopCloudFlight(player, true);
             player.sendMessage(Text.literal("The illusion cloud dissolves.").formatted(Formatting.GRAY), true);
             if (player.getEntityWorld() instanceof ServerWorld w) {
                 VfxSystem.spawn(w, ParticleTypes.SOUL_FIRE_FLAME,
@@ -386,16 +384,14 @@ public final class IllusionistPower extends Power {
                 VfxSystem.playSound(w, player.getEntityPos(), SoundEvents.ENTITY_GENERIC_EXTINGUISH_FIRE, SoundCategory.PLAYERS, 0.6f, 1.4f);
             }
         } else {
-            // Activate flight — summon the illusion cloud
-            double cost = YPConfig.get().powers.illusionist.cloudFlightEnergyCost;
-            if (!com.yppowers.system.TestModeSystem.isEnabled(id)
-                    && cost > 0.0
-                    && !com.yppowers.system.EnergySystem.get(server).trySpend(player, cost, "Cloud Flight")) {
-                return;
-            }
+            // Activate flight — summon the illusion cloud. The dispatch layer has already
+            // charged cloudFlightEnergyCost through energyCost(); do not charge it twice.
             cloudFlight.add(id);
-            player.getAbilities().allowFlying = true;
-            player.getAbilities().flying = true;
+            FlightSystem.grant(player, FlightSystem.Source.ILLUSIONIST_CLOUD);
+            if (!player.isCreative() && !player.isSpectator()) {
+                player.getAbilities().flying = true;
+                player.sendAbilitiesUpdate();
+            }
             player.sendMessage(Text.literal("You sit upon a cloud of illusion.").formatted(Formatting.LIGHT_PURPLE, Formatting.BOLD), true);
             if (player.getEntityWorld() instanceof ServerWorld w) {
                 VfxSystem.spawn(w, ParticleTypes.SOUL_FIRE_FLAME,
@@ -403,6 +399,14 @@ public final class IllusionistPower extends Power {
                         0.6, 0.8, 0.6, 0.2);
                 VfxSystem.playSound(w, player.getEntityPos(), SoundEvents.ITEM_ELYTRA_FLYING, SoundCategory.PLAYERS, 0.9f, 1.3f);
             }
+        }
+    }
+
+    private void stopCloudFlight(ServerPlayerEntity player, boolean slowFalling) {
+        if (!cloudFlight.remove(player.getUuid())) return;
+        FlightSystem.revoke(player, FlightSystem.Source.ILLUSIONIST_CLOUD);
+        if (slowFalling && !player.isOnGround()) {
+            player.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOW_FALLING, 60, 0, false, true));
         }
     }
 
@@ -422,10 +426,7 @@ public final class IllusionistPower extends Power {
         // Cloud Flight upkeep
         if (cloudFlight.contains(uuid)) {
             if (grace || !player.isAlive() || player.isSpectator()) {
-                cloudFlight.remove(uuid);
-                player.getAbilities().allowFlying = false;
-                player.getAbilities().flying = false;
-                player.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOW_FALLING, 60, 0, false, false));
+                stopCloudFlight(player, true);
                 if (player.getEntityWorld() instanceof ServerWorld w) {
                     VfxSystem.spawn(w, ParticleTypes.SOUL_FIRE_FLAME,
                             player.getX(), player.getY() + 0.5, player.getZ(), 15,
@@ -438,16 +439,11 @@ public final class IllusionistPower extends Power {
                         && upkeepPerSecond > 0.0
                         && world.getServer().getTicks() % 20 == 0) {
                     if (!com.yppowers.system.EnergySystem.get(world.getServer()).trySpendUpkeep(player, upkeepPerSecond)) {
-                        cloudFlight.remove(uuid);
-                        player.getAbilities().allowFlying = false;
-                        player.getAbilities().flying = false;
-                        player.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOW_FALLING, 60, 0, false, false));
+                        stopCloudFlight(player, true);
                         player.sendMessage(Text.literal("Cloud Flight ended — out of Energy.").formatted(Formatting.RED), true);
-                        if (world instanceof ServerWorld sw) {
-                            VfxSystem.spawn(sw, ParticleTypes.SOUL_FIRE_FLAME,
-                                    player.getX(), player.getY() + 0.5, player.getZ(), 15,
-                                    0.3, 0.4, 0.3, 0.1);
-                        }
+                        VfxSystem.spawn(world, ParticleTypes.SOUL_FIRE_FLAME,
+                                player.getX(), player.getY() + 0.5, player.getZ(), 15,
+                                0.3, 0.4, 0.3, 0.1);
                     }
                 }
                 // Ambient cloud particles around the player while flying
@@ -507,7 +503,6 @@ public final class IllusionistPower extends Power {
     @Override
     public void onAnyPlayerDisconnect(ServerPlayerEntity player) {
         UUID id = player.getUuid();
-        cloudFlight.remove(id);
         if (noGravityClaims.containsKey(id)) {
             Boolean originallyHad = managedNoGravityOriginal.get(id);
             noGravityClaims.remove(id);
@@ -546,7 +541,7 @@ public final class IllusionistPower extends Power {
     @Override
     public void onDeath(ServerPlayerEntity player) {
         erasureArmed.remove(player.getUuid());
-        cloudFlight.remove(player.getUuid());
+        stopCloudFlight(player, false);
         releaseHeldFor(player);
         cancelPullsFor(player);
     }
@@ -554,7 +549,7 @@ public final class IllusionistPower extends Power {
     @Override
     public void onDisconnect(ServerPlayerEntity player) {
         erasureArmed.remove(player.getUuid());
-        cloudFlight.remove(player.getUuid());
+        stopCloudFlight(player, false);
         releaseHeldFor(player);
         cancelPullsFor(player);
     }
@@ -562,7 +557,7 @@ public final class IllusionistPower extends Power {
     @Override
     public void onRemove(ServerPlayerEntity player) {
         erasureArmed.remove(player.getUuid());
-        cloudFlight.remove(player.getUuid());
+        stopCloudFlight(player, false);
         releaseHeldFor(player);
         cancelPullsFor(player);
     }
@@ -573,12 +568,10 @@ public final class IllusionistPower extends Power {
         activePulls.clear();
         for (Entity e : new ArrayList<>(heldEntities.values())) releaseNoGravity(e, server);
         heldEntities.clear();
-        for (UUID id : cloudFlight) {
+        for (UUID id : new ArrayList<>(cloudFlight)) {
             ServerPlayerEntity p = server.getPlayerManager().getPlayer(id);
             if (p != null) {
-                p.getAbilities().allowFlying = false;
-                p.getAbilities().flying = false;
-                p.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOW_FALLING, 60, 0, false, false));
+                stopCloudFlight(p, true);
             }
         }
         cloudFlight.clear();
@@ -597,10 +590,7 @@ public final class IllusionistPower extends Power {
 
     @Override
     public void onGrimoireSuspend(ServerPlayerEntity player) {
-        cloudFlight.remove(player.getUuid());
-        player.getAbilities().allowFlying = false;
-        player.getAbilities().flying = false;
-        player.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOW_FALLING, 60, 0, false, false));
+        stopCloudFlight(player, true);
     }
 
     /* --------------------------------------------------------------- */

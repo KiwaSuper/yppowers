@@ -144,14 +144,14 @@ public final class PowerGuideData {
                         AbilityEntry.key(AbilitySlot.SECONDARY, "Shadow Step", "Short-range blink teleport along your look line + brief stealth."),
                         AbilityEntry.key(AbilitySlot.ULTIMATE, "Restless Shadows", "Invisible Darkness shadow (low Energy cast is hazardous!).")));
 
-        put(PowerId.ILLUSIONIST, "Spatial erasure, telekinesis & gravity well",
+        put(PowerId.ILLUSIONIST, "Spatial erasure, telekinesis & cloud flight",
                 List.of("Passively attracts nearby dropped items & XP. Awakened: +4 Grip range & passive Slow Falling."),
                 List.of(
                         AbilityEntry.key(AbilitySlot.PRIMARY, "Spatial Erasure", "Temporarily erases a 3x3x3 region (damages on restore)."),
                         AbilityEntry.key(AbilitySlot.PRIMARY_ALT, "Grip Distance", "Cycles telekinetic hold distance."),
                         AbilityEntry.key(AbilitySlot.SECONDARY, "Psychokinetic Grip", "Grabs an entity/item in front of you and holds it mid-air."),
                         AbilityEntry.key(AbilitySlot.SECONDARY_ALT, "Throw Grip", "Launches the gripped target forward (or LMB attack)."),
-                        AbilityEntry.key(AbilitySlot.ULTIMATE, "Celestial Pull", "Spawns a hollow moon gravity well that crashes down.")));
+                        AbilityEntry.key(AbilitySlot.ULTIMATE, "Cloud Flight", "Toggle: spend Energy to ride an illusion cloud and fly; drains Energy while airborne.")));
 
         put(PowerId.KITSUNE, "Foxfire DoT, Carry/Tunnel & Giant Kitsune",
                 List.of("In Giant Fox form: long-range block placement & soul-fire trails. Awakened: +40% duration."),
