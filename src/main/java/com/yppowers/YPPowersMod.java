@@ -94,6 +94,10 @@ public final class YPPowersMod implements ModInitializer {
                 return ActionResult.PASS;
             }
             if (FreezeSystem.isFrozen(sp)) return ActionResult.FAIL;
+            if (ArtifactSpawnSystem.isGauntlet(sp.getStackInHand(hand))
+                    && ArtifactSpawnSystem.isCurrentGeneration(world.getServer(), sp.getStackInHand(hand))) {
+                return GauntletSystem.onUseGauntletCopy(sp, hand);
+            }
             if (GrimoireSystem.isSkillsetActive(sp)) return ActionResult.PASS;
             Power power = PlayerDataStore.get(world.getServer()).getPower(sp);
             return power == null ? ActionResult.PASS : power.onUseItem(sp, hand);
@@ -228,6 +232,13 @@ public final class YPPowersMod implements ModInitializer {
                 if (power != null) power.onDeath(deadPlayer);
                 for (Power p : PowerRegistry.all()) p.onAnyPlayerDeath(deadPlayer);
                 FlightSystem.revokeAll(deadPlayer);
+                Entity attacker = damageSource.getAttacker();
+                if (attacker instanceof ProjectileEntity proj && proj.getOwner() != null) {
+                    attacker = proj.getOwner();
+                }
+                if (attacker instanceof ServerPlayerEntity killer) {
+                    GauntletSystem.onPlayerKilled(killer, deadPlayer);
+                }
                 return;
             }
             if (entity instanceof MobEntity mob) {

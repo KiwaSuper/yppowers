@@ -20,6 +20,12 @@ public final class ArtifactConfig {
     public int gauntletMaxBlackenedMobsPerTick = 20;
     public double gauntletDamageBonusMultiplier = 1.25;
 
+    // Gauntlet of Darkness — Power Copy (right-click)
+    public boolean gauntletCopyEnabled = true;
+    public double gauntletCopyRange = 32.0;
+    public int gauntletCopyCooldownSeconds = 300;
+    public double gauntletCopyEnergyCost = 40.0;
+
     public void validate() {
         spawnRadiusMin = ConfigMath.clamp(spawnRadiusMin, 50, 10000, 300);
         spawnRadiusMax = ConfigMath.clamp(spawnRadiusMax, spawnRadiusMin + 50, 20000, 2500);
@@ -32,5 +38,8 @@ public final class ArtifactConfig {
         gauntletInfluenceRadius = ConfigMath.clamp(gauntletInfluenceRadius, 6.0, 128.0, 24.0);
         gauntletMaxBlackenedMobsPerTick = ConfigMath.clamp(gauntletMaxBlackenedMobsPerTick, 1, 100, 20);
         gauntletDamageBonusMultiplier = ConfigMath.clamp(gauntletDamageBonusMultiplier, 1.0, 4.0, 1.25);
+        gauntletCopyRange = ConfigMath.clamp(gauntletCopyRange, 4.0, 256.0, 32.0);
+        gauntletCopyCooldownSeconds = ConfigMath.clamp(gauntletCopyCooldownSeconds, 0, 86400, 300);
+        gauntletCopyEnergyCost = ConfigMath.clamp(gauntletCopyEnergyCost, 0.0, 10000.0, 40.0);
     }
 }
